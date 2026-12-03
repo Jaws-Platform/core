@@ -1,0 +1,100 @@
+# Contributing
+
+Core reads the released JAWS contract and enforces project policy. Include regression coverage for changes to validation or preview behavior. Coding agents should read [AGENTS.md](AGENTS.md).
+
+## Local development setup
+
+For local development, install Python 3.11 or newer, Node.js 24, [pre-commit](https://pre-commit.com) and the GitHub CLI (`gh`).
+
+```sh
+git clone https://github.com/Jaws-Platform/core.git
+cd core
+npm ci                                         # commitlint
+pre-commit install --hook-type commit-msg      # local commit-msg hook
+```
+
+The `commit-msg` hook runs commitlint locally. It is a convenience only; **CI is the authoritative check**.
+
+Run the CI checks locally before opening a pull request:
+
+```sh
+npm test
+make test
+```
+
+## Commits
+
+Each commit message is a **single-line** Conventional Commit with a type and a scope:
+
+```
+type(scope): subject
+```
+
+- At most 100 characters, with an imperative, lowercase subject and no trailing period.
+- Breaking changes are marked with `!`, for example `feat(cli)!: change the preview arguments`.
+- The **only** content allowed after the header is a blank line followed by `Co-authored-by: Name <email>` trailers (any letter case). No body text; details belong in the pull request description.
+
+commitlint enforces this: `@commitlint/config-conventional` plus the local rules `single-scope`, `subject-lowercase` (which lets Dependabot's fixed `chore(deps): Bump ...` through) and `only-coauthor-trailers` in `tools/commitlint/`. The fixtures in `tests/commitlint/` show accepted and rejected messages; CI checks them.
+
+### Types
+
+`feat`, `fix`, `perf`, `revert`, `docs`, `refactor`, `test`, `build`, `ci`, `style`, `chore`. The set is the same in every repository; see [repository-conventions.md](https://github.com/JWall-Engineering/repository-template/blob/v0.5.0/repository-conventions.md#types) for what each is for.
+
+### Scopes
+
+Every commit names exactly one of this repository's scopes. They are `SCOPES` in `commitlint.config.mjs`; this table mirrors it, in the same order, and `npm test` fails if they drift.
+
+| Scope | Covers |
+| --- | --- |
+| `contract` | Contract pin, HCL decoding and validation |
+| `cli` | Command-line interface and diagnostics |
+| `preview` | Site planning, artifact inputs and preview examples |
+| `workflows` | CI workflows and Dependabot configuration |
+| `repo` | Repository documentation, contribution rules and tooling |
+| `deps` | Dependency updates |
+| `release` | Release Please configuration and release pull requests |
+
+## Pull requests
+
+- After the initial scaffold commit, **every change reaches `main` through a pull request**. Direct pushes are blocked.
+- Merges are **squash or rebase only**. No merge commits; history is linear.
+- The **title must be a valid commit header**, scope included, because a squash merge uses it as the commit message.
+- Fill in every section of the [template](.github/pull_request_template.md): Summary, Why, Changes, Verification. Write "n/a" rather than deleting one.
+
+CI runs these jobs on every pull request, and all of them are required on `main`:
+
+| Job | Checks |
+| --- | --- |
+| `commitlint` | Every commit in the range `base..head`, so rebase-merged commits are all checked |
+| `pr-title` | The title, through the same commitlint config as a commit |
+| `commitlint-rules` | Unit tests for the local rules, the scopes table, the fixture messages, and the check that every action is pinned to a commit SHA |
+| `core-tests` | Initialize the pinned contract, run the Core suite and preview the public example |
+
+`pr-title` runs in its own workflow, `pr-title.yml`, the only one that runs when a pull request is edited, so an edit re-runs it alone. `ci.yml` runs the other checks, and never on `edited`.
+
+## Issues
+
+Open issues from the forms: **Bug**, **Feature** or **Task**. Blank issues are off.
+
+## Releases and versioning
+
+Releases are managed by [Release Please](https://github.com/googleapis/release-please).
+
+- One version for the whole repository (`release-type: simple`), tagged `vX.Y.Z`, starting at `v0.1.0`. Release Please owns `CHANGELOG.md` and `version.txt`; nobody edits them by hand.
+- On every push to `main`, the `release-please` workflow opens or updates a release pull request titled `chore(release): release X.Y.Z`, authored by the release bot so CI runs on it. Its credentials, `RELEASE_BOT_CLIENT_ID` and `RELEASE_BOT_PRIVATE_KEY` for the organization's release App `jaws-platform-release-bot`, are secrets of the repository's `release` environment, which deploys from `main` only.
+- **Merging the Release Please pull request is the deliberate, human-reviewed act that releases a version.** Nobody creates tags by hand.
+
+| Change | Commit type | Bump |
+| --- | --- | --- |
+| An incompatible change to a public field or behavior | `feat!` / `fix!` | major (minor while `0.x`) |
+| A new contract capability | `feat` | minor |
+| A correction | `fix` | patch |
+| `docs`, `chore`, `ci`, `refactor`, `test`, `style`, `build` | | no release on their own |
+
+## Repository settings
+
+`scripts/apply-repo-settings.sh Jaws-Platform/core` applies the settings through the GitHub API:
+
+- Squash and rebase merges only; squash commits use the pull request title and a blank body. Head branches are deleted after merge.
+- The `bug`, `enhancement` and `task` labels the issue forms apply.
+- A ruleset on `main` requires a pull request, squash or rebase merges, every CI job as a status check and linear history, and blocks force pushes and deletion, with no bypass actors.
