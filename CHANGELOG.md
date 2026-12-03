@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.2.0](https://github.com/Jaws-Platform/core/compare/v0.1.0...v0.2.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** implement core validation and site publishing in go ([#5](https://github.com/Jaws-Platform/core/issues/5))
+
+### Features
+
+* **cli:** implement core validation and site publishing in go ([#5](https://github.com/Jaws-Platform/core/issues/5)) ([7965bce](https://github.com/Jaws-Platform/core/commit/7965bce76defbfe6a7f906a3b2114086cf08d6ca))
+* **preview:** inspect a bound s3 site with scoped reads ([#8](https://github.com/Jaws-Platform/core/issues/8)) ([10a8205](https://github.com/Jaws-Platform/core/commit/10a820530b6fecf0bbc17fad91846cd684f34e47))
+
+
+### Bug Fixes
+
+* **workflows:** enforce go quality checks and patch the hcl dependency ([#7](https://github.com/Jaws-Platform/core/issues/7)) ([a2db3d1](https://github.com/Jaws-Platform/core/commit/a2db3d1dba8c2762a2d6b5a92f41f47022fb58a8))
+
 ## 0.1.0 (2026-12-03)
 
 
