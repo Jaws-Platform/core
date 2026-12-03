@@ -10,14 +10,16 @@ JAWS Core validates platform and project HCL declarations against the pinned JAW
 
 ## Run a preview
 
-From a clean checkout with Git, Make and Python 3.11 or newer on macOS or Linux, run:
+From a clean checkout with Git, Make and Go 1.25 or newer on macOS or Linux, run:
 
 ```sh
 make demo
 make review test
 ```
 
-Setup creates a local Python environment and fetches the public contract submodule. Core uses both schemas from [v0.3.0](https://github.com/Jaws-Platform/contract/releases/tag/v0.3.0), pinned to `924a5733a00b34ad7ce7234a1d1fea78b23aebc6`. The first setup needs network access. Preview reads local inputs and requires no AWS credentials.
+Setup builds a native Go executable at `bin/jaws-core`. The binary embeds the platform and project schemas from [v0.3.0](https://github.com/Jaws-Platform/contract/releases/tag/v0.3.0), pinned to `924a5733a00b34ad7ce7234a1d1fea78b23aebc6`. A fresh build fetches the pinned public contract submodule and the Go dependencies. You can copy the built executable to another directory and run it offline. Preview reads local inputs and requires no AWS credentials.
+
+When upgrading from Core v0.1.0, replace `python -m jaws_core` with the compiled executable. The contract checkout has moved from `vendor/contract` to `third_party/contract`. Existing platform and project declarations still use contract v0.3.0.
 
 The demo uses the released docs project and a synthetic build and inventory. The site owns its index and stylesheet. Its existing operator notes stay protected.
 
@@ -30,9 +32,9 @@ retain     retained/notes.txt
 To use your own declarations and artifact after setup, substitute your paths and repository identity in this example.
 
 ```sh
-.venv/bin/python -m jaws_core preview \
-  --platform vendor/contract/examples/platform/platform.hcl \
-  --project vendor/contract/examples/projects/docs.hcl \
+./bin/jaws-core preview \
+  --platform third_party/contract/examples/platform/platform.hcl \
+  --project third_party/contract/examples/projects/docs.hcl \
   --repository example-org/product-docs --deployment publish \
   --artifact examples/docs-site/artifact --inventory examples/docs-site/inventory.json
 ```
@@ -52,14 +54,14 @@ printf 'Previous site\n' > "$workspace/served/index.html"
 printf 'Operator notes\n' > "$workspace/served/notes.txt"
 
 site_args=(
-  --platform vendor/contract/examples/platform/platform.hcl
-  --project vendor/contract/examples/projects/docs.hcl
+  --platform third_party/contract/examples/platform/platform.hcl
+  --project third_party/contract/examples/projects/docs.hcl
   --repository example-org/product-docs --deployment publish
   --artifact examples/docs-site/artifact --target "$workspace/served"
 )
-.venv/bin/python -m jaws_core preview "${site_args[@]}" --plan "$workspace/first.json"
-.venv/bin/python -m jaws_core publish "${site_args[@]}" --plan "$workspace/first.json"
-.venv/bin/python -m jaws_core preview "${site_args[@]}" --plan "$workspace/next.json"
+./bin/jaws-core preview "${site_args[@]}" --plan "$workspace/first.json"
+./bin/jaws-core publish "${site_args[@]}" --plan "$workspace/first.json"
+./bin/jaws-core preview "${site_args[@]}" --plan "$workspace/next.json"
 ```
 
 The first preview proposes adding the stylesheet, overwriting the index and retaining the notes. The second reports both owned files unchanged. An owned file absent from the artifact is a proposed removal. Review those rows before applying. A conflict with an unowned path prevents creation of the plan. Use a fresh plan filename for each preview.

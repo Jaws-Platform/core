@@ -1,10 +1,12 @@
 # Node
 node_modules/
 
-# Python
-__pycache__/
-*.pyc
+# Local builds
+/bin/
+
+# Existing developer environments
 .venv/
+__pycache__/
 
 # OS / editors
 .DS_Store

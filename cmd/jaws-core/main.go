@@ -1,0 +1,232 @@
+// Command jaws-core validates JAWS declarations and operates on local site artifacts.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/Jaws-Platform/core/internal/config"
+	"github.com/Jaws-Platform/core/internal/provider/local"
+	"github.com/Jaws-Platform/core/internal/workload/site"
+)
+
+type targetOpener func(target, artifact, plan string, publish bool) (site.Target, error)
+
+type options struct {
+	platform, project, repository, deployment, artifact, target, inventory, plan string
+	resume                                                                       bool
+}
+
+func validate(args []string, out io.Writer) error {
+	var path string
+	var projects []string
+	for i := 0; i < len(args); {
+		name, value, inline := strings.Cut(args[i], "=")
+		switch name {
+		case "--platform":
+			if inline {
+				path = value
+				i++
+				continue
+			}
+			if i+1 >= len(args) {
+				return errors.New("--platform requires a path")
+			}
+			path = args[i+1]
+			i += 2
+		case "--project":
+			i++
+			start := i
+			if inline {
+				if value == "" {
+					return errors.New("--project requires a path")
+				}
+				projects = append(projects, value)
+			}
+			for i < len(args) && !strings.HasPrefix(args[i], "-") {
+				projects = append(projects, args[i])
+				i++
+			}
+			if !inline && i == start {
+				return errors.New("--project requires one or more paths")
+			}
+		default:
+			return fmt.Errorf("unexpected validate argument %q", args[i])
+		}
+	}
+	if path == "" || len(projects) == 0 {
+		return errors.New("usage: jaws-core validate --platform FILE --project FILE [FILE ...]")
+	}
+	hub, err := config.LoadPlatform(path)
+	if err != nil {
+		return err
+	}
+	reviewed, err := hub.Review(projects)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(reviewed)) {
+		p := reviewed[name]
+		var summary []string
+		for _, op := range slices.Sorted(maps.Keys(p.Deployment)) {
+			summary = append(summary, "deployment "+op+" -> "+p.Deployment[op].Uses)
+		}
+		for _, op := range slices.Sorted(maps.Keys(p.Job)) {
+			summary = append(summary, "job "+op+" -> "+p.Job[op].Uses)
+		}
+		if len(summary) == 0 {
+			summary = []string{"no delegated operations"}
+		}
+		fmt.Fprintf(out, "%s: %s\n", name, strings.Join(summary, ", "))
+	}
+	return nil
+}
+
+func siteOptions(command string, args []string, stderr io.Writer) (options, error) {
+	var o options
+	f := flag.NewFlagSet(command, flag.ContinueOnError)
+	f.SetOutput(stderr)
+	f.StringVar(&o.platform, "platform", "", "platform HCL file")
+	f.StringVar(&o.project, "project", "", "project HCL file")
+	f.StringVar(&o.repository, "repository", "", "simulated owner/repository")
+	f.StringVar(&o.deployment, "deployment", "", "project deployment label")
+	f.StringVar(&o.deployment, "workflow", "", "alias for --deployment")
+	f.StringVar(&o.artifact, "artifact", "", "build artifact root")
+	f.StringVar(&o.target, "target", "", "existing local site directory")
+	f.StringVar(&o.plan, "plan", "", "reviewed local plan file")
+	if command == "preview" {
+		f.StringVar(&o.inventory, "inventory", "", "destination inventory JSON")
+	} else {
+		f.BoolVar(&o.resume, "resume", false, "resume this reviewed plan")
+	}
+	if err := f.Parse(args); err != nil {
+		return o, err
+	}
+	if f.NArg() != 0 {
+		return o, fmt.Errorf("unexpected positional arguments %q", f.Args())
+	}
+	if o.platform == "" || o.project == "" || o.repository == "" || o.deployment == "" || o.artifact == "" {
+		return o, errors.New("supply --platform, --project, --repository, --deployment and --artifact")
+	}
+	if (o.target == "") != (o.plan == "") {
+		return o, errors.New("--target and --plan must be supplied together")
+	}
+	if command == "publish" && o.target == "" {
+		return o, errors.New("publish requires --target and --plan")
+	}
+	if command == "preview" && (o.target == "") == (o.inventory == "") {
+		return o, errors.New("preview requires either --inventory or --target with --plan")
+	}
+	return o, nil
+}
+
+func runSite(command string, o options, out io.Writer, openTarget targetOpener) (int, error) {
+	hub, err := config.LoadPlatform(o.platform)
+	if err != nil {
+		return 2, err
+	}
+	proj, err := hub.LoadProject(o.project, o.repository)
+	if err != nil {
+		return 2, err
+	}
+	b, err := hub.ResolveSite(proj, o.deployment)
+	if err != nil {
+		return 2, err
+	}
+	build, err := local.OpenBuild(o.artifact, b.Directory)
+	if err != nil {
+		return 2, err
+	}
+	defer build.Close()
+	var preview site.Preview
+	location := ""
+	if o.target != "" {
+		target, err := openTarget(o.target, o.artifact, o.plan, command == "publish")
+		if err != nil {
+			return 2, err
+		}
+		defer target.Close()
+		req := site.Request{Binding: b, Deployment: o.deployment, Repository: o.repository}
+		location = target.Identity().Location
+		if command == "publish" {
+			count, err := site.Publish(req, build, target, o.plan, o.resume)
+			if err != nil {
+				return 2, err
+			}
+			fmt.Fprintf(out, "Verified local publication of %s/%s: %d file(s) changed\n", b.Project, o.deployment, count)
+			return 0, nil
+		}
+		result, err := site.PreviewTarget(req, build, target, o.plan)
+		if err != nil {
+			return 2, err
+		}
+		preview = result
+	} else {
+		result, err := site.PreviewInventory(b, build, o.inventory)
+		if err != nil {
+			return 2, err
+		}
+		preview = result
+	}
+	fmt.Fprintf(out, "Local preview of %s/%s at %s (%s)", b.Project, o.deployment, b.URL, b.Site)
+	if o.target != "" {
+		fmt.Fprintf(out, " in %s", location)
+	}
+	fmt.Fprintln(out)
+	for _, c := range preview.Changes {
+		fmt.Fprintf(out, "%s\t%s\n", c.Action, c.Key)
+	}
+	if preview.Blocked {
+		fmt.Fprintln(out, "Blocked: the build contains keys outside the publisher's ownership.")
+		return 1, nil
+	}
+	if preview.Removals {
+		fmt.Fprintln(out, "Review proposed removals. These publisher-owned files are absent from the build.")
+	}
+	return 0, nil
+}
+
+func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
+	usage := "usage: jaws-core {validate|preview|publish} [options]"
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	command := args[0]
+	var err error
+	code := 0
+	switch command {
+	case "--help", "-h", "help":
+		fmt.Fprintln(out, usage)
+	case "validate":
+		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			fmt.Fprintln(out, "usage: jaws-core validate --platform FILE --project FILE [FILE ...]")
+			return 0
+		}
+		err = validate(args[1:], out)
+	case "preview", "publish":
+		var o options
+		o, err = siteOptions(command, args[1:], stderr)
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		if err == nil {
+			code, err = runSite(command, o, out, openTarget)
+		}
+	default:
+		err = errors.New(usage)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "%s rejected: %v\n", command, err)
+		return 2
+	}
+	return code
+}
+
+func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, local.OpenTarget)) }

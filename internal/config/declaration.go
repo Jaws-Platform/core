@@ -1,0 +1,301 @@
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/Jaws-Platform/core/third_party"
+	"github.com/dlclark/regexp2"
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
+	"github.com/zclconf/go-cty/cty"
+)
+
+var registryBlocks = map[string]string{"accounts": "account", "sites": "site", "pipelines": "pipeline", "profiles": "profile", "onboarding": "onboarding"}
+
+type declaration struct {
+	path      string
+	source    []byte
+	data      map[string]any
+	positions map[string]hcl.Range
+}
+
+func (d *declaration) problem(field, format string, args ...any) error {
+	loc := hcl.Range{Filename: d.path, Start: hcl.Pos{Line: 1}}
+	for key := field; key != ""; {
+		if r, ok := d.positions[key]; ok {
+			loc = r
+			break
+		}
+		i := strings.LastIndexByte(key, '.')
+		if i < 0 {
+			break
+		}
+		key = key[:i]
+	}
+	return fmt.Errorf("%s:%d: %s: %s", loc.Filename, loc.Start.Line, field, fmt.Sprintf(format, args...))
+}
+
+func fieldPath(prefix, name string) string {
+	if prefix == "" {
+		return name
+	}
+	return prefix + "." + name
+}
+
+func (d *declaration) quoted(r hcl.Range, field string) (string, error) {
+	raw := r.SliceBytes(d.source)
+	if bytes.Contains(raw, []byte("${")) || bytes.Contains(raw, []byte("%{")) {
+		return "", d.problem(field, "templates are unsupported")
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", d.problem(field, "expected a quoted literal string")
+	}
+	return s, nil
+}
+
+func (d *declaration) literal(expr hclsyntax.Expression, field string) (any, error) {
+	d.positions[field] = expr.Range()
+	switch e := expr.(type) {
+	case *hclsyntax.TemplateExpr, *hclsyntax.TemplateWrapExpr:
+		return d.quoted(e.Range(), field)
+	case *hclsyntax.LiteralValueExpr:
+		if e.Val.Type() == cty.Bool {
+			return e.Val.True(), nil
+		}
+		raw := string(e.Range().SliceBytes(d.source))
+		if e.Val.Type() == cty.Number && strings.Trim(raw, "0123456789") == "" {
+			return json.Number(raw), nil
+		}
+	case *hclsyntax.TupleConsExpr:
+		values := make([]any, 0, len(e.Exprs))
+		for i, item := range e.Exprs {
+			v, err := d.literal(item, fmt.Sprintf("%s.%d", field, i))
+			if err != nil {
+				return nil, err
+			}
+			values = append(values, v)
+		}
+		return values, nil
+	case *hclsyntax.ObjectConsExpr:
+		values := map[string]any{}
+		for _, item := range e.Items {
+			r := item.KeyExpr.Range()
+			name := string(r.SliceBytes(d.source))
+			if strings.HasPrefix(name, "\"") {
+				var err error
+				name, err = d.quoted(r, field)
+				if err != nil {
+					return nil, err
+				}
+			} else if !hclsyntax.ValidIdentifier(name) {
+				return nil, d.problem(field, "expected a literal field name")
+			}
+			child := fieldPath(field, name)
+			if _, ok := values[name]; ok {
+				return nil, d.problem(child, "duplicate field")
+			}
+			v, err := d.literal(item.ValueExpr, child)
+			if err != nil {
+				return nil, err
+			}
+			values[name] = v
+		}
+		return values, nil
+	}
+	return nil, d.problem(field, "expected a literal value")
+}
+
+func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string) (map[string]any, error) {
+	result := map[string]any{}
+	for _, name := range slices.Sorted(maps.Keys(body.Attributes)) {
+		attr := body.Attributes[name]
+		field := fieldPath(prefix, name)
+		d.positions[field] = attr.NameRange
+		if slices.Contains(allowed, name) {
+			return nil, d.problem(field, "expected a labeled block")
+		}
+		val, err := d.literal(attr.Expr, field)
+		if err != nil {
+			return nil, err
+		}
+		result[name] = val
+	}
+	for _, block := range body.Blocks {
+		name := block.Type
+		field := fieldPath(prefix, name)
+		d.positions[field] = block.TypeRange
+		if !slices.Contains(allowed, name) || len(block.Labels) != 1 {
+			return nil, d.problem(field, "expected a supported block with one quoted label")
+		}
+		label, err := d.quoted(block.LabelRanges[0], field)
+		if err != nil {
+			return nil, err
+		}
+		entries, _ := result[name].(map[string]any)
+		if entries == nil {
+			entries = map[string]any{}
+			result[name] = entries
+		}
+		child := fieldPath(field, label)
+		d.positions[child] = block.LabelRanges[0]
+		if _, exists := entries[label]; exists {
+			return nil, d.problem(child, "duplicate block label")
+		}
+		attrs, err := d.body(block.Body, child, nil)
+		if err != nil {
+			return nil, err
+		}
+		entries[label] = attrs
+	}
+	return result, nil
+}
+
+func parseDeclaration(path string, allowed []string) (*declaration, error) {
+	if filepath.Ext(path) != ".hcl" {
+		return nil, fmt.Errorf("%s: expected a .hcl declaration", path)
+	}
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	file, diags := hclsyntax.ParseConfig(src, path, hcl.InitialPos)
+	if diags.HasErrors() {
+		return nil, errors.New(diags.Error())
+	}
+	d := &declaration{path: path, source: src, positions: map[string]hcl.Range{}}
+	d.data, err = d.body(file.Body.(*hclsyntax.Body), "", allowed)
+	return d, err
+}
+
+func (d *declaration) loadRegistries() error {
+	raw, ok := d.data["registries"]
+	if !ok {
+		return nil
+	}
+	names, ok := raw.([]any)
+	if !ok {
+		return d.problem("registries", "expected a list")
+	}
+	root, err := filepath.EvalSymlinks(filepath.Dir(d.path))
+	if err != nil {
+		return err
+	}
+	for _, v := range names {
+		name, _ := v.(string)
+		block, ok := registryBlocks[name]
+		if !ok {
+			return d.problem("registries", "unknown registry %v", v)
+		}
+		path := filepath.Join(root, "registries", name+".hcl")
+		if _, exists := d.data[block]; exists {
+			return d.problem(block, "declare all %s blocks in %s", block, path)
+		}
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || real != path {
+			return d.problem("registries", "expected a regular file at %s", path)
+		}
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return d.problem("registries", "expected a regular file at %s", path)
+		}
+		reg, err := parseDeclaration(path, slices.Collect(maps.Values(registryBlocks)))
+		if err != nil {
+			return err
+		}
+		for field := range reg.data {
+			if field != block {
+				return reg.problem(field, "%s accepts only %s blocks", name, block)
+			}
+		}
+		entries := reg.data[block]
+		if entries == nil {
+			entries = map[string]any{}
+		}
+		d.data[block] = entries
+		maps.Copy(d.positions, reg.positions)
+	}
+	return nil
+}
+
+// Validate the normalized literal data against the released schema before decoding typed policy.
+func readDeclaration(path, typ string, out any) (*declaration, error) {
+	allowed := []string{"deployment", "job"}
+	if typ == "platform" {
+		allowed = slices.Collect(maps.Values(registryBlocks))
+	}
+	d, err := parseDeclaration(path, allowed)
+	if err != nil {
+		return nil, err
+	}
+	if typ == "platform" {
+		if err := d.loadRegistries(); err != nil {
+			return nil, err
+		}
+	}
+	name := typ + ".schema.json"
+	file, err := contractdata.Schemas.Open("contract/schema/" + name)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	resource, err := jsonschema.UnmarshalJSON(file)
+	if err != nil {
+		return nil, err
+	}
+	c := jsonschema.NewCompiler()
+	c.AssertFormat()
+	c.UseRegexpEngine(compilePattern)
+	if err = c.AddResource(name, resource); err != nil {
+		return nil, err
+	}
+	schema, err := c.Compile(name)
+	if err != nil {
+		return nil, err
+	}
+	if err = schema.Validate(d.data); err != nil {
+		var v *jsonschema.ValidationError
+		if errors.As(err, &v) {
+			for len(v.Causes) > 0 {
+				v = v.Causes[0]
+			}
+			parts := v.InstanceLocation
+			if extra, ok := v.ErrorKind.(*kind.AdditionalProperties); ok && len(extra.Properties) > 0 {
+				parts = append(slices.Clone(parts), extra.Properties[0])
+			}
+			return nil, d.problem(strings.Join(parts, "."), "%s", v)
+		}
+		return nil, err
+	}
+	raw, err := json.Marshal(d.data)
+	if err != nil {
+		return nil, err
+	}
+	return d, json.Unmarshal(raw, out)
+}
+
+// The contract uses ECMAScript patterns, including Unicode escapes in file keys.
+type schemaPattern struct{ *regexp2.Regexp }
+
+func (p schemaPattern) MatchString(value string) bool {
+	matched, err := p.Regexp.MatchString(value)
+	return err == nil && matched
+}
+
+func compilePattern(pattern string) (jsonschema.Regexp, error) {
+	re, err := regexp2.Compile(pattern, regexp2.ECMAScript)
+	if err != nil {
+		return nil, err
+	}
+	return schemaPattern{re}, nil
+}
