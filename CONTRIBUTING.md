@@ -32,6 +32,7 @@ Core ships as one on-demand executable. Its built-in workloads have distinct res
 | `internal/config` | Decode literal HCL using the bundled schemas. Resolve onboarding, grants and typed workload bindings. |
 | `internal/workload/site` | Decide which keys may change, bind a preview to a target, reject stale evidence and verify recovery. This package defines the operations it needs from a build and a target. |
 | `internal/provider/local` | Inspect the local filesystem, identify and lock the target, verify bytes, and atomically replace or remove files. |
+| `internal/provider/s3` | Resolve an operator-supplied bucket binding and observe a site prefix with scoped reads. Return object names and owned-content digests to the site workload. |
 | `internal/artifact` | Validate relative file keys and compare SHA-256 inventories shared by the workload and provider. |
 
 A second site storage backend implements the site target operations. Its implementation must establish writer coordination and stale-write protection for its own storage system. A training or service-release operation belongs in a sibling workload package with its own inputs, success evidence and recovery rules. Durable orchestration belongs to the designated customer-side executor. The CLI may return a receipt and exit.
