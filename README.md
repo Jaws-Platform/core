@@ -71,3 +71,19 @@ The first preview proposes adding the stylesheet, overwriting the index and reta
 **Interrupted publish.** Retry the same command with `--resume` and the same trusted plan and build. For each owned file, Core accepts the original or intended bytes and applies the remaining changes. It verifies the final hashes, including retained files. An unexpected edit requires a fresh preview.
 
 Use an operator-controlled workspace with the plan outside both trees. Core serializes its own publishers using a directory lock. Other writers must respect that lock or stay idle during publication. Individual replacements are atomic. Readers can see a mixture of revisions during a multi-file change. The target and its writable parent must share a filesystem for staging. A killed process may leave a `.jaws-publish-*` staging directory beside the target. Recovery addresses process interruptions. Power-loss durability is outside this local rehearsal.
+
+## Preview a site in S3
+
+A platform operator can compare a local build with the current contents of an existing general-purpose S3 bucket. Take the site label and URL from the platform and the bucket, prefix, region and 12-digit bucket owner from the existing hosting configuration. Keep this binding file in the operator-controlled checkout. An explicit empty prefix selects the bucket root. Use a read-only AWS identity scoped to the bound destination. [Example operator binding](examples/docs-site/s3-binding.json)
+
+```sh
+./bin/jaws-core preview \
+  --platform third_party/contract/examples/platform/platform.hcl \
+  --project third_party/contract/examples/projects/docs.hcl \
+  --repository example-org/product-docs --deployment publish \
+  --artifact examples/docs-site/artifact --s3-binding /path/to/operator/s3-binding.json
+```
+
+Core uses the AWS SDK credential chain. It lists the entire prefix with `s3:ListBucket`, reads each existing publisher-owned object with `s3:GetObject` and computes SHA-256 over its bytes. It sends the expected bucket owner on every request and uses the listed ETag as the condition on the object read. Objects outside the site's ownership are classified by name alone. Include any KMS access required by your owned objects. This reads and transfers the owned bytes on each run. [AWS ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html) · [AWS GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
+
+The report describes observations across multiple requests. Concurrent writers can change the prefix during the scan. The S3 preview produces no executable plan. A listed key that cannot be represented by the contract’s relative file keys, including a directory-marker object ending in a slash, stops the preview and identifies that key.

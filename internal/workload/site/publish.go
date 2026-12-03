@@ -9,6 +9,7 @@ import (
 	"reflect"
 
 	"github.com/Jaws-Platform/core/internal/artifact"
+	jsonrecord "github.com/Jaws-Platform/core/internal/record"
 )
 
 type plan struct {
@@ -39,7 +40,7 @@ func verify(actual, expected, completed artifact.Inventory, label string) error 
 
 func Publish(req Request, build Build, target Target, planPath string, resume bool) (int, error) {
 	var record plan
-	if err := readRecord(planPath, &record); err != nil {
+	if err := jsonrecord.Read(planPath, &record); err != nil {
 		return 0, err
 	}
 	if !reflect.DeepEqual(record.Context, req.context(target)) {

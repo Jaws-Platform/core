@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,14 +14,15 @@ import (
 
 	"github.com/Jaws-Platform/core/internal/config"
 	"github.com/Jaws-Platform/core/internal/provider/local"
+	"github.com/Jaws-Platform/core/internal/provider/s3"
 	"github.com/Jaws-Platform/core/internal/workload/site"
 )
 
 type targetOpener func(target, artifact, plan string, publish bool) (site.Target, error)
 
 type options struct {
-	platform, project, repository, deployment, artifact, target, inventory, plan string
-	resume                                                                       bool
+	platform, project, repository, deployment, artifact, target, inventory, plan, s3Binding string
+	resume                                                                                  bool
 }
 
 func validate(args []string, out io.Writer) error {
@@ -101,6 +103,7 @@ func siteOptions(command string, args []string, stderr io.Writer) (options, erro
 	f.StringVar(&o.target, "target", "", "existing local site directory")
 	f.StringVar(&o.plan, "plan", "", "reviewed local plan file")
 	if command == "preview" {
+		f.StringVar(&o.s3Binding, "s3-binding", "", "operator-owned S3 site binding for a read-only preview")
 		f.StringVar(&o.inventory, "inventory", "", "destination inventory JSON")
 	} else {
 		f.BoolVar(&o.resume, "resume", false, "resume this reviewed plan")
@@ -120,8 +123,16 @@ func siteOptions(command string, args []string, stderr io.Writer) (options, erro
 	if command == "publish" && o.target == "" {
 		return o, errors.New("publish requires --target and --plan")
 	}
-	if command == "preview" && (o.target == "") == (o.inventory == "") {
-		return o, errors.New("preview requires either --inventory or --target with --plan")
+	if command == "preview" {
+		sources := 0
+		for _, v := range []string{o.target, o.inventory, o.s3Binding} {
+			if v != "" {
+				sources++
+			}
+		}
+		if sources != 1 {
+			return o, errors.New("preview requires one of --inventory, --target with --plan, or --s3-binding")
+		}
 	}
 	return o, nil
 }
@@ -167,6 +178,17 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 			return 2, err
 		}
 		preview = result
+	} else if o.s3Binding != "" {
+		observed, s3Location, err := s3.Observe(context.Background(), o.s3Binding, b)
+		if err != nil {
+			return 2, err
+		}
+		location = s3Location
+		result, err := site.PreviewObservation(b, build, observed)
+		if err != nil {
+			return 2, err
+		}
+		preview = result
 	} else {
 		result, err := site.PreviewInventory(b, build, o.inventory)
 		if err != nil {
@@ -174,8 +196,12 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 		}
 		preview = result
 	}
-	fmt.Fprintf(out, "Local preview of %s/%s at %s (%s)", b.Project, o.deployment, b.URL, b.Site)
-	if o.target != "" {
+	label := "Local"
+	if o.s3Binding != "" {
+		label = "S3"
+	}
+	fmt.Fprintf(out, "%s preview of %s/%s at %s (%s)", label, b.Project, o.deployment, b.URL, b.Site)
+	if location != "" {
 		fmt.Fprintf(out, " in %s", location)
 	}
 	fmt.Fprintln(out)
