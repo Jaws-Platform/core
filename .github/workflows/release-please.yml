@@ -20,9 +20,7 @@ jobs:
     # The release App's keys are secrets of the `release` environment, which
     # deploys from main only, so no branch or pull request workflow reads them.
     environment: release
-    permissions:
-      contents: write
-      pull-requests: write
+    # Release Please authenticates with the repository-scoped App token below.
     outputs:
       release_created: ${{ steps.rp.outputs.release_created }}
       tag_name: ${{ steps.rp.outputs.tag_name }}

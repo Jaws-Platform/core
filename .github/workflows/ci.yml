@@ -32,6 +32,7 @@ jobs:
           # Every commit in the range is linted, so a rebase merge lands only
           # one-line Conventional Commits on main.
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -50,6 +51,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -58,15 +61,54 @@ jobs:
       - name: Unit test the local rules and the scopes, and check the fixture messages
         run: npm test
 
-  core-tests:
-    name: core-tests
-    runs-on: ubuntu-latest
+  go:
+    name: Go (${{ matrix.os }}, ${{ matrix.go }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            go: stable
+          - os: macos-latest
+            go: stable
+          - os: ubuntu-latest
+            go: '1.25.x'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      # Verify compatibility with the selected compiler even if a dependency
+      # raises its minimum Go version.
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.25.x'
-      - name: Build Core and exercise the contract, preview, publish and recovery
+          go-version: ${{ matrix.go }}
+      - name: Check formatting, modules and vet, run race tests, then exercise the CLI
+        if: runner.os == 'Linux' && matrix.go == 'stable'
+        run: make check-go review test demo GO_TEST_FLAGS=-race
+      - name: Check for reachable Go vulnerabilities
+        if: runner.os == 'Linux' && matrix.go == 'stable'
+        run: make vulncheck
+      - name: Test supported host and toolchain compatibility
+        if: runner.os != 'Linux' || matrix.go != 'stable'
         run: make review test demo
+
+  # Branch protection uses this stable name. A failed or skipped dependency
+  # must fail the gate, including when a new Go lane is added.
+  core-tests:
+    name: core-tests
+    needs: go
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require all Go matrix jobs to pass
+        env:
+          GO_RESULT: ${{ needs.go.result }}
+        run: test "$GO_RESULT" = success
