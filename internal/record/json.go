@@ -1,4 +1,5 @@
-package site
+// Package record decodes local operation records and provider bindings.
+package record
 
 import (
 	"bytes"
@@ -10,7 +11,7 @@ import (
 
 // encoding/json normally accepts the last occurrence of duplicate keys. Reject
 // ambiguous receipts and inventories before decoding them into typed records.
-func readRecord(path string, out any) error {
+func Read(path string, out any) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err

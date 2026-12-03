@@ -4,9 +4,12 @@ package site
 import (
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 
 	"github.com/Jaws-Platform/core/internal/artifact"
 	"github.com/Jaws-Platform/core/internal/config"
+	jsonrecord "github.com/Jaws-Platform/core/internal/record"
 )
 
 type Destination struct {
@@ -81,7 +84,7 @@ func PreviewInventory(binding config.SiteBinding, build Build, path string) (Pre
 		Destination string             `json:"destination"`
 		Files       artifact.Inventory `json:"files"`
 	}
-	if err := readRecord(path, &source); err != nil {
+	if err := jsonrecord.Read(path, &source); err != nil {
 		return Preview{}, err
 	}
 	if source.Destination != binding.Site {
@@ -121,4 +124,26 @@ func compare(build, before artifact.Inventory, owned []string) []Change {
 		changes = append(changes, Change{action, key})
 	}
 	return changes
+}
+
+// Observation records the bytes of owned objects and only the names of other
+// objects. A read-only preview can protect those objects without opening them.
+type Observation struct {
+	Owned artifact.Inventory
+	Other []string
+}
+
+func PreviewObservation(binding config.SiteBinding, build Build, observed Observation) (Preview, error) {
+	result, hashes, err := previewChanges(binding, build, observed.Owned)
+	if err != nil {
+		return Preview{}, err
+	}
+	for _, key := range observed.Other {
+		// An unowned artifact key already has a conflict row from the planner.
+		if _, ok := hashes[key]; !ok {
+			result.Changes = append(result.Changes, Change{"retain", key})
+		}
+	}
+	slices.SortFunc(result.Changes, func(a, b Change) int { return strings.Compare(a.Key, b.Key) })
+	return result, nil
 }
