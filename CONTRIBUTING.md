@@ -4,7 +4,7 @@ Core reads the released JAWS contract and enforces project policy. Include regre
 
 ## Local development setup
 
-For local development, install Python 3.11 or newer, Node.js 24, [pre-commit](https://pre-commit.com) and the GitHub CLI (`gh`).
+For local development, install Go 1.25 or newer, Node.js 24, [pre-commit](https://pre-commit.com) and the GitHub CLI (`gh`).
 
 ```sh
 git clone https://github.com/Jaws-Platform/core.git
@@ -21,6 +21,22 @@ Run the CI checks locally before opening a pull request:
 npm test
 make test
 ```
+
+## Where a change belongs
+
+Core ships as one on-demand executable. Its built-in workloads have distinct responsibilities.
+
+| Package | Responsibility |
+| --- | --- |
+| `cmd/jaws-core` | Parse commands, resolve configuration, select the provider and render workload results and exit codes. |
+| `internal/config` | Decode literal HCL using the bundled schemas. Resolve onboarding, grants and typed workload bindings. |
+| `internal/workload/site` | Decide which keys may change, bind a preview to a target, reject stale evidence and verify recovery. This package defines the operations it needs from a build and a target. |
+| `internal/provider/local` | Inspect the local filesystem, identify and lock the target, verify bytes, and atomically replace or remove files. |
+| `internal/artifact` | Validate relative file keys and compare SHA-256 inventories shared by the workload and provider. |
+
+A second site storage backend implements the site target operations. Its implementation must establish writer coordination and stale-write protection for its own storage system. A training or service-release operation belongs in a sibling workload package with its own inputs, success evidence and recovery rules. Durable orchestration belongs to the designated customer-side executor. The CLI may return a receipt and exit.
+
+`make test` checks that configuration imports neither workloads nor providers, and that workloads have no dependency on a concrete provider. The CLI tests exercise those boundaries together using the released contract and disposable directories.
 
 ## Commits
 
