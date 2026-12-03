@@ -20,7 +20,7 @@ def validate_key(value: str) -> str:
 
 
 @contextmanager
-def _directory(name: str | Path, parent: int | None = None) -> Iterator[int]:
+def open_directory(name: str | Path, parent: int | None = None) -> Iterator[int]:
     # Resolve each directory from its open parent so links cannot redirect a read.
     fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
     try:
@@ -34,7 +34,7 @@ def _build_hashes(directory_fd: int, prefix: str = "") -> Iterator[tuple[str, st
         key = validate_key(prefix + name)
         mode = os.stat(name, dir_fd=directory_fd, follow_symlinks=False).st_mode
         if stat.S_ISDIR(mode):
-            with _directory(name, directory_fd) as child:
+            with open_directory(name, directory_fd) as child:
                 yield from _build_hashes(child, key + "/")
         elif stat.S_ISREG(mode):
             # Nonblocking open also avoids hanging if an entry changes to a FIFO.
@@ -58,13 +58,23 @@ def plan_site(
     owned = {validate_key(key) for key in owned_keys}
     for key in remote:
         validate_key(key)
+    return compare_site(directory_hashes(artifact_root, directory), owned, remote)
+
+
+def directory_hashes(root: Path, directory: str = ".") -> dict[str, str]:
     parts = [] if directory == "." else validate_key(directory).split("/")
     with ExitStack() as stack:
-        fd = stack.enter_context(_directory(artifact_root))
+        fd = stack.enter_context(open_directory(root))
         for part in parts:
-            fd = stack.enter_context(_directory(part, fd))
-        build = dict(_build_hashes(fd))
+            fd = stack.enter_context(open_directory(part, fd))
+        return hashes_at(fd)
 
+
+def hashes_at(fd: int) -> dict[str, str]:
+    return dict(_build_hashes(fd))
+
+
+def compare_site(build, owned, remote):
     plan = []
     for key in sorted(build.keys() | remote.keys()):
         if key not in owned:

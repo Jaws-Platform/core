@@ -177,7 +177,7 @@ def resolve_site(hub: Declaration, project: Declaration, deployment: str, reposi
         raise project.error(("deployment",), f"no deployment {deployment!r}")
     pipeline = hub.data["pipeline"][ops[deployment][1]]
     if pipeline["workload"] != "site-publish":
-        raise project.error(("deployment", deployment), f"{pipeline['workload']!r} is design-only; Core previews public site-publish only")
+        raise project.error(("deployment", deployment), f"{pipeline['workload']!r} is design-only; Core supports public site-publish only")
     project_id = project.data["project"]
     alias = hub.data["onboarding"][project_id]["site"]
     site = hub.data["site"][alias]
