@@ -1,11 +1,22 @@
-# Local hooks. CI is the authoritative check; these only shorten the feedback loop.
-#
-# Setup:
-#   npm ci
-#   pre-commit install --hook-type commit-msg
+# After initializing the pinned contract and running npm ci, run pre-commit install.
+default_install_hook_types: [pre-commit, commit-msg]
 repos:
   - repo: local
     hooks:
+      - id: gofmt
+        name: gofmt (staged Go files)
+        entry: sh scripts/check-gofmt.sh
+        language: system
+        types: [go]
+        stages: [pre-commit]
+      - id: go-vet
+        name: go vet (all Core packages)
+        entry: go vet ./...
+        language: system
+        files: '(^go\.(mod|sum)$|\.go$|^third_party/contract$)'
+        types: []
+        pass_filenames: false
+        stages: [pre-commit]
       - id: commitlint
         name: commitlint (one-line Conventional Commit with a scope, Co-authored-by trailers only)
         entry: npx --no-install commitlint --edit

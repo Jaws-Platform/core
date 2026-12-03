@@ -9,17 +9,19 @@ For local development, install Go 1.25 or newer, Node.js 24, [pre-commit](https:
 ```sh
 git clone https://github.com/Jaws-Platform/core.git
 cd core
-npm ci                                         # commitlint
-pre-commit install --hook-type commit-msg      # local commit-msg hook
+git submodule update --init --checkout -- third_party/contract
+npm ci
+pre-commit install
 ```
 
-The `commit-msg` hook runs commitlint locally. It is a convenience only; **CI is the authoritative check**.
+The pre-commit hook checks staged Go files with `gofmt` and runs `go vet ./...` for changes to Go code, module files or the contract pin. If formatting fails, run `gofmt -w` on the listed files and stage the result. The commit-message hook runs commitlint.
 
-Run the CI checks locally before opening a pull request:
+Use a current stable Go toolchain for the quality checks. The vulnerability scan downloads the pinned scanner and queries the Go advisory database.
 
 ```sh
 npm test
-make test
+make check-go review test demo GO_TEST_FLAGS=-race
+make vulncheck
 ```
 
 ## Where a change belongs
@@ -84,7 +86,7 @@ CI runs these jobs on every pull request, and all of them are required on `main`
 | `commitlint` | Every commit in the range `base..head`, so rebase-merged commits are all checked |
 | `pr-title` | The title, through the same commitlint config as a commit |
 | `commitlint-rules` | Unit tests for the local rules, the scopes table, the fixture messages, and the check that every action is pinned to a commit SHA |
-| `core-tests` | Initialize the pinned contract, run the Core suite and preview the public example |
+| `core-tests` | Requires every Go lane to pass. Linux stable checks formatting, module tidiness and integrity, vet, the race detector and reachable vulnerabilities. macOS stable and Linux Go 1.25 also build Core, run the suite and exercise the public example |
 
 `pr-title` runs in its own workflow, `pr-title.yml`, the only one that runs when a pull request is edited, so an edit re-runs it alone. `ci.yml` runs the other checks, and never on `edited`.
 

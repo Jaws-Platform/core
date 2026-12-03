@@ -2,7 +2,7 @@ EXAMPLE = examples/docs-site
 CONTRACT_EXAMPLES = third_party/contract/examples
 CLI = ./bin/jaws-core
 
-.PHONY: demo review test setup contract
+.PHONY: demo review test setup contract check-go vulncheck
 
 contract:
 	@git submodule status -- third_party/contract | grep -q '^ ' || git submodule update --init --checkout -- third_party/contract
@@ -21,4 +21,13 @@ review: setup
 
 test: contract
 	@sh scripts/check-package-boundaries.sh
-	go test ./...
+	go test $(GO_TEST_FLAGS) ./...
+
+check-go: contract
+	@sh scripts/check-gofmt.sh
+	go mod tidy -diff
+	go mod verify
+	go vet ./...
+
+vulncheck: contract
+	go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
