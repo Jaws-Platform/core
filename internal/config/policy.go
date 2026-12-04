@@ -14,9 +14,7 @@ type Platform struct {
 	*declaration
 	PolicyRevision string `json:"-"`
 	Tooling        string `json:"tooling_account"`
-	Accounts       map[string]struct {
-		ID string `json:"aws_account_id"`
-	} `json:"account"`
+	WorkforcePolicy
 	Profiles map[string]struct{} `json:"profile"`
 	Sites    map[string]struct {
 		URL      string
@@ -134,6 +132,9 @@ func loadPlatform(path string, warn func(error)) (*Platform, error) {
 			return nil, p.problem("account."+name+".aws_account_id", "account ID already registered under %q", prev)
 		}
 		ids[acct.ID] = name
+	}
+	if err := p.checkWorkforce(); err != nil {
+		return nil, err
 	}
 	for name, pipe := range p.Pipelines {
 		profiles := slices.Clone(pipe.Profiles)

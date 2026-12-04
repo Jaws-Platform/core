@@ -86,11 +86,13 @@ make demo
 make review test
 ```
 
-Core embeds the platform and project schemas from JAWS contract v0.7.0, release commit `b2583f6a847ec893ec0653bd69b5c94090e9cfca`. Go verifies the module against `go.sum` when building Core. HCL validation and local site previews can run offline after the build. [Module pin](go.mod) · [Contract release](https://github.com/Jaws-Platform/contract/releases/tag/v0.7.0)
+Core embeds the platform and project schemas from JAWS contract v0.8.0, release commit `cbe1f1001f3a1dd8e6b5fe93b8d769f51468732c`. Go verifies the module against `go.sum` when building Core. HCL validation and local site previews can run offline after the build. [Module pin](go.mod) · [Contract release](https://github.com/Jaws-Platform/contract/releases/tag/v0.8.0)
 
 To build and test Core directly from the checkout, run `go build -o ./bin/jaws-core ./cmd/jaws-core` and `go test ./...`. When upgrading from Core v0.1.0, replace `python -m jaws_core` with the compiled executable.
 
-When upgrading from contract v0.5.0 or v0.6.0, review the stage accounts and named operation bindings before setting `contract_version = "0.7.0"` in the platform entry file and each project file. Existing bucket declarations keep their logical names and grants. Preserve the original protected operator settings, provisioning ledger and independent recovery access. Obtain a fresh bucket preview and applicable approval against the current policy before resuming a reservation. Finish an in-progress site publish with its original binary and plan. For v0.4.0 and earlier, also review the earlier migration steps. [Stage-account review](#preview-the-stage-account-upgrade) · [Operation comparison](#compare-operation-bindings-before-removing-uses) · [Earlier migration steps](https://github.com/Jaws-Platform/core/blob/v0.6.0/README.md#run-a-preview)
+To upgrade a v0.7.0 platform, update the platform entry file and each project to `contract_version = "0.8.0"`. Existing project declarations need no other edits for workforce access. The optional workforce registries belong to the platform owner.
+
+When upgrading from contract v0.5.0 or v0.6.0, review the stage accounts and named operation bindings before setting `contract_version = "0.8.0"` in the platform entry file and each project file. Existing bucket declarations keep their logical names and grants. Preserve the original protected operator settings, provisioning ledger and independent recovery access. Obtain a fresh bucket preview and applicable approval against the current policy before resuming a reservation. Finish an in-progress site publish with its original binary and plan. For v0.4.0 and earlier, also review the earlier migration steps. [Stage-account review](#preview-the-stage-account-upgrade) · [Operation comparison](#compare-operation-bindings-before-removing-uses) · [Earlier migration steps](https://github.com/Jaws-Platform/core/blob/v0.6.0/README.md#run-a-preview)
 
 The demo reads the docs project HCL from the pinned module and uses a synthetic build and inventory. The site owns its index and stylesheet. Its existing operator notes stay protected.
 
@@ -132,6 +134,40 @@ AWS_PROFILE=tooling-readonly jaws beacon status \
 
 The command reports the ECS service status, desired, running and pending task counts, and task definition. Exit status 0 means the service lookup succeeded. Exit status 2 means invalid input or a failed lookup. Release and worker health require their own checks. [AWS ECS permissions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_ecs.html)
 
+## Preview workforce access to AWS accounts
+
+Platform owners declare `access "read_only"` or `access "administrator"` on an organization, nested OU or registered account. The optional `registries/identities.hcl` declares the complete direct roster of an explicitly managed native Identity Center group. The contract provides [generic organization, account and identity examples](https://github.com/Jaws-Platform/contract/tree/v0.8.0/examples/platform/registries).
+
+Run the preview with the owner-authorized read-only AWS profile. Save the output in the same protected workspace as the owner binding.
+
+```sh
+umask 077
+jaws core workforce preview \
+  --platform ./platform/platform.hcl \
+  --owner-binding ./private/workforce-binding.json \
+  --profile workforce-review > ./private/workforce-preview.json
+```
+
+The binding comes from customer-controlled ownership records. It contains the following keys.
+
+| Key | Value |
+| --- | --- |
+| `organization_id`, `management_account_id`, `organization_alias` | Verified AWS organization, its management account and the matching local alias when an organization is declared. |
+| `region`, `instance_arn`, `identity_store_id` | The organization Identity Center instance's home region, ARN and attached identity store. |
+| `reader_role_arn` | IAM role ARN of the read-only preview role in the management account. Core verifies the assumed role with STS before reading organization or directory data. Restrict the role's trust to platform owners and grant only the read operations listed below. |
+| `permission_sets` | Map from each used label to its reviewed `arn`, exact `name`, ISO 8601 `session_duration` and `owner` (`jaws`, `v1` or `external`). Preserve existing ARNs and durations on adoption. Core verifies the standard AWS managed policies and the two V1 read-only denies, and checks for extra inline policies, customer policy references and permissions boundaries. |
+| `user_ids`, `group_ids` | Maps from previously reviewed exact directory names to stable IDs. Include existing bindings to detect a different identity behind the same name. |
+| `native_managed_group_ids` | Map from a `managed_group` block label to its explicitly adopted native group ID. A missing or unadopted group requires a separate owner review before its roster can be previewed. |
+| `assignment_ownership` | Array of reviewed tuples with `account_id`, `permission_set_arn`, `principal_type` (`USER` or `GROUP`), `principal_id` and `owner`. Optional `sources` record prior declarations using `scope`, `alias` and, for an OU, `ou_path`. Core treats observed tuples without a record as externally owned. |
+
+The preview uses these AWS read operations.
+
+- Organizations uses `DescribeOrganization`, `ListRoots`, `ListAccounts`, `ListParents`, `DescribeOrganizationalUnit` and `ListOrganizationalUnitsForParent`.
+- Identity Store uses `ListUsers`, `ListGroups` and `ListGroupMemberships`.
+- Identity Center uses `DescribeInstance`, `DescribePermissionSet`, `ListManagedPoliciesInPermissionSet`, `ListCustomerManagedPolicyReferencesInPermissionSet`, `GetPermissionsBoundaryForPermissionSet`, `GetInlinePolicyForPermissionSet`, `ListPermissionSetsProvisionedToAccount`, `ListAccountAssignments`, `ListAccountAssignmentsForPrincipal` and `ListApplicationAssignmentsForPrincipal`. [AWS Identity Center service authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_iam-identity-center.html)
+
+The JSON report includes separate membership and account-assignment changes. Ownership records for accounts outside the eligible set stay visible for owner review. It traces gains, losses and retained access through direct and group assignments and the declarations that contribute to each tuple. A roster change can be held for visible outside assignments or applications, or for incomplete visibility. Review other access paths and existing AWS sessions separately. Pass a prior `observation_sha256` with `--expect-observation` to reject a changed AWS observation.
+
 ## Preview the stage-account upgrade
 
 Before upgrading a v0.5.0 or v0.6.0 installation to named operations, run this Core build against a private copy of the existing platform checkout and a project declaration. The platform entry file loads its registries, so a review of one project checks bindings across every enrollment. This command reads local HCL. Keep its output with the platform owner because it identifies projects and physical AWS accounts.
@@ -140,9 +176,9 @@ Before upgrading a v0.5.0 or v0.6.0 installation to named operations, run this C
 ./bin/jaws-core validate --platform platform/platform.hcl --project projects/api.hcl
 ```
 
-For a v0.5.0 or v0.6.0 platform, Core prints any upgrade findings on standard error and exits with status 2 because the pinned schemas require v0.7.0. Each account collision lists the physical ID and the project, environment label and account alias of every affected binding. A custom target, backward step or route ending at staging also produces a diagnostic.
+For a v0.5.0 or v0.6.0 platform, Core prints any upgrade findings on standard error and exits with status 2 because the pinned schemas require v0.8.0. Each account collision lists the physical ID and the project, environment label and account alias of every affected binding. A custom target, backward step or route ending at staging also produces a diagnostic.
 
-Review the affected resources, grants and recovery access before editing the platform. Bind each stage to its intended dedicated account, or explicitly retire a binding after confirming it is unused. Preserve deployed data, ownership records and independent recovery access. An enrollment edit cannot transfer a workload. Re-run the review after each change. Use the corrected bindings in a private v0.7.0 platform copy for the operation comparison below.
+Review the affected resources, grants and recovery access before editing the platform. Bind each stage to its intended dedicated account, or explicitly retire a binding after confirming it is unused. Preserve deployed data, ownership records and independent recovery access. An enrollment edit cannot transfer a workload. Re-run the review after each change. Use the corrected bindings in a private v0.8.0 platform copy for the operation comparison below.
 
 Core enforces one stage label per physical workload account across all enrollments, including unused environments and resource-only projects. Multiple projects may use the same registered alias for the same stage, subject to their own grants. Site and bucket commands revalidate the entire platform before opening the target or provisioning backend. The contract defines the ordered service targets and their gates. Each named deployment resolves its service and pipeline from owner enrollment. A review shows the resolved service key and its ordered route. Installation must still verify the physical service identity, and release execution is pending.
 
@@ -154,7 +190,7 @@ Core enforces one stage label per physical workload account across all enrollmen
 
 First validate the original platform and project files together with the Core build that pins their contract version (v0.5.0 or v0.6.0). This checks each project's selected pipeline against its original enrollment. Retain those revisions for recovery. Prepare a private copy of the proposed platform with the same project names and repository URLs. Bind each job or deployment by its exact kind and name. For a container service, identify the intended installed service in the owner binding.
 
-Set the proposed platform to v0.7.0, then use this Core build to compare it against the **unchanged v0.5.0 or v0.6.0 project files**. Supply each project you want reviewed.
+Set the proposed platform to v0.8.0, then use this Core build to compare it against the **unchanged v0.5.0 or v0.6.0 project files**. Supply each project you want reviewed.
 
 ```sh
 ./bin/jaws-core validate --platform proposed/platform.hcl --project previous/projects/*.hcl
@@ -162,7 +198,7 @@ Set the proposed platform to v0.7.0, then use this Core build to compare it agai
 
 The command reports the old selection, the owner's proposed pipeline and any service key. It identifies missing bindings, changed pipelines or operation kinds, and newly granted names. A matching pipeline label still requires owner review of its definition, route, service identity and account bindings. The comparison covers the files supplied. It exits with status 2 even when every label matches because the platform and projects declare different contract versions.
 
-Resolve unexpected differences with the owner. On a copy of each project, remove `uses` from jobs and deployments, retain delegated inputs and set the project's `contract_version` to `"0.7.0"`. Keep `uses` on resource requests and retain v0.6.0 project name prefixes, grants and recorded physical bindings. Run `validate` again with the proposed platform and the updated project files. Only matching versions can pass validation and proceed to an operational command.
+Resolve unexpected differences with the owner. On a copy of each project, remove `uses` from jobs and deployments, retain delegated inputs and set the project's `contract_version` to `"0.8.0"`. Keep `uses` on resource requests and retain v0.6.0 project name prefixes, grants and recorded physical bindings. Run `validate` again with the proposed platform and the updated project files. Only matching versions can pass validation and proceed to an operational command.
 
 ## Publish to a disposable local site
 

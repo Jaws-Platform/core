@@ -32,9 +32,6 @@ type enrolledStage struct {
 }
 
 func (p *Platform) ToolingEnrollment() (ToolingReview, error) {
-	if p.data["contract_version"] != "0.7.0" {
-		return ToolingReview{}, errors.New("service tooling preparation requires the named service deployments of contract 0.7.0")
-	}
 	account, ok := p.Accounts[p.Tooling]
 	if !ok {
 		return ToolingReview{}, p.problem("tooling_account", "service tooling requires a registered tooling account")

@@ -40,6 +40,8 @@ grep -Fxq $'overwrite\tindex.html' "$work/grouped.out"
 grep -Fxq $'retain\tretained/notes.txt' "$work/grouped.out"
 compare 0 validate "${declarations[@]}"
 compare 0 validate --help
+compare 0 workforce preview --help
+compare 2 workforce preview
 
 cp -R "$fixture/artifact" "$work/blocked-artifact"
 mkdir -p "$work/blocked-artifact/site/retained"
