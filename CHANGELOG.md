@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/Jaws-Platform/core/compare/v0.9.0...v0.10.0) (2026-12-04)
+
+
+### Features
+
+* **cli:** distribute native jaws commands ([#29](https://github.com/Jaws-Platform/core/issues/29)) ([fa6862f](https://github.com/Jaws-Platform/core/commit/fa6862f55a8e9daf8faf0326695d504f81b401b5))
+
 ## [0.9.0](https://github.com/Jaws-Platform/core/compare/v0.8.0...v0.9.0) (2026-12-04)
 
 
