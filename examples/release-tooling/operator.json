@@ -7,7 +7,7 @@
   "table_name": "release-records",
   "task_execution_role_name": "scheduler-image-reader",
   "beacon_role_name": "release-coordinator",
-  "beacon_image": "444444444444.dkr.ecr.us-east-1.amazonaws.com/platform/scheduler@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "beacon_image": "public.ecr.aws/example-vendor/beacon@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "worker_image": "444444444444.dkr.ecr.us-east-1.amazonaws.com/platform/release-worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "projects": {
     "forecast": {

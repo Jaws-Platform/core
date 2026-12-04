@@ -90,9 +90,13 @@ func validateServiceOperator(variables map[string]any, enrolled map[string]confi
 		return fmt.Errorf("invalid tooling operator settings: %w", err)
 	}
 
-	// The schema guarantees private ECR references and the field types below.
+	// The schema fully validates public Beacon references. Private ECR also
+	// needs a repository length check and a regional check for Lambda.
 	for _, key := range []string{"beacon_image", "worker_image"} {
 		host, path, _ := strings.Cut(variables[key].(string), "/")
+		if host == "public.ecr.aws" {
+			continue
+		}
 		repo, _, _ := strings.Cut(path, "@")
 		if len(repo) < 2 || len(repo) > 256 {
 			return fmt.Errorf("%s repository name must contain 2 to 256 characters", key)

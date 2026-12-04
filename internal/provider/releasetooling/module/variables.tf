@@ -37,11 +37,18 @@ variable "task_execution_role_name" { type = string }
 variable "beacon_role_name" { type = string }
 
 variable "beacon_image" {
-  description = "Linux x86_64 Beacon image in private ECR, pinned by digest."
+  description = "Linux x86_64 Beacon image in ECR Public or private ECR, pinned by digest."
   type        = string
   validation {
-    condition     = can(regex("^[0-9]{12}\\.dkr\\.ecr\\.(us|eu|ap|sa|ca|me|af|il|mx)-[a-z0-9]+-[0-9]+\\.amazonaws\\.com/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*@sha256:[0-9a-f]{64}$", var.beacon_image))
-    error_message = "Use a private ECR repository URI and immutable sha256 digest for Beacon."
+    condition = (
+      can(regex("^[0-9]{12}\\.dkr\\.ecr\\.(us|eu|ap|sa|ca|me|af|il|mx)-[a-z0-9]+-[0-9]+\\.amazonaws\\.com/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*@sha256:[0-9a-f]{64}$", var.beacon_image)) ||
+      (
+        can(regex("^public\\.ecr\\.aws/[a-z][a-z0-9]+([._-][a-z0-9]+)*/([a-z0-9]+([._-][a-z0-9]+)*/)*[a-z0-9]+([._-][a-z0-9]+)*@sha256:[0-9a-f]{64}$", var.beacon_image)) &&
+        can(regex("^public\\.ecr\\.aws/[^/]{2,50}/[^@]{2,205}@", var.beacon_image)) &&
+        can(regex("^[^@]{1,255}@", var.beacon_image))
+      )
+    )
+    error_message = "Use an ECR Public (public.ecr.aws/alias/repository) or private ECR image URI pinned by sha256 digest for Beacon."
   }
 }
 

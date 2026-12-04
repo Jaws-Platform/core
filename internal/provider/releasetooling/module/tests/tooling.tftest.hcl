@@ -82,11 +82,36 @@ run "private_tooling_in_distinct_roles" {
   }
   assert {
     condition = (
-      jsondecode(aws_iam_role_policy.image_pull.policy).Statement[0].Action == "ecr:GetAuthorizationToken" &&
-      jsondecode(aws_iam_role_policy.image_pull.policy).Statement[1].Resource == "arn:aws:ecr:us-east-1:444455556666:repository/product/beacon"
+      length(aws_iam_role_policy.image_pull) == 1 &&
+      jsondecode(aws_iam_role_policy.image_pull[0].policy).Statement[0].Action == "ecr:GetAuthorizationToken" &&
+      jsondecode(aws_iam_role_policy.image_pull[0].policy).Statement[1].Resource == "arn:aws:ecr:us-east-1:444455556666:repository/product/beacon"
     )
     error_message = "The ECS task execution role must pull the exact operator-selected repository."
   }
+}
+
+run "public_beacon_uses_anonymous_digest_pull" {
+  command = plan
+  variables {
+    beacon_image = "public.ecr.aws/example-vendor/platform/beacon@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+  assert {
+    condition = (
+      jsondecode(aws_ecs_task_definition.beacon.container_definitions)[0].image == var.beacon_image &&
+      try(jsondecode(aws_ecs_task_definition.beacon.container_definitions)[0].repositoryCredentials, null) == null &&
+      length(aws_iam_role_policy.image_pull) == 0 &&
+      !aws_ecs_service.beacon.network_configuration[0].assign_public_ip
+    )
+    error_message = "Fargate must pull the selected public Beacon digest anonymously from a private task network."
+  }
+}
+
+run "reject_public_worker_image" {
+  command = plan
+  variables {
+    worker_image = "public.ecr.aws/example-vendor/platform/worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+  expect_failures = [var.worker_image]
 }
 
 run "wrong_worker_image_region" {
@@ -101,6 +126,14 @@ run "reject_mutable_image_tag" {
   command = plan
   variables {
     beacon_image = "444455556666.dkr.ecr.us-east-1.amazonaws.com/product/beacon:latest"
+  }
+  expect_failures = [var.beacon_image]
+}
+
+run "reject_mutable_public_image_tag" {
+  command = plan
+  variables {
+    beacon_image = "public.ecr.aws/example-vendor/platform/beacon:latest"
   }
   expect_failures = [var.beacon_image]
 }
