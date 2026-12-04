@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/Jaws-Platform/core/compare/v0.2.0...v0.3.0) (2026-12-04)
+
+
+### Features
+
+* **cli:** publish reviewed site changes to s3 and refresh cloudfront ([#14](https://github.com/Jaws-Platform/core/issues/14)) ([515e95c](https://github.com/Jaws-Platform/core/commit/515e95cb7c2b74b9c71acb415fc6917029ee3e37))
+
 ## [0.2.0](https://github.com/Jaws-Platform/core/compare/v0.1.0...v0.2.0) (2026-12-03)
 
 
