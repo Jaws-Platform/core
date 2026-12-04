@@ -61,11 +61,18 @@ func moduleChecksum() string {
 	return fmt.Sprintf("%x", sha256.Sum256(bytes.Join([][]byte{module, policyTemplate}, []byte{0})))
 }
 
-func install(dir string, archive []byte) error {
+//go:embed registry/main.tf
+var registryRoot []byte
+
+func install(dir string, archive []byte, registry bool) error {
 	if moduleChecksum() != ModuleDigest {
 		return fmt.Errorf("embedded private-bucket module checksum mismatch")
 	}
-	for name, b := range map[string][]byte{"main.tf": module, "policy.json.tftpl": policyTemplate, ".terraform.lock.hcl": providerLock} {
+	files := map[string][]byte{"main.tf": registryRoot, ".terraform.lock.hcl": providerLock}
+	if !registry {
+		files["main.tf"], files["policy.json.tftpl"] = module, policyTemplate
+	}
+	for name, b := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0600); err != nil {
 			return err
 		}

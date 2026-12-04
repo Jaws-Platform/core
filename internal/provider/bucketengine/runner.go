@@ -29,12 +29,32 @@ func sessionARN(i Intent) string {
 	return "arn:aws:sts::" + i.Account + ":assumed-role/" + filepath.Base(i.ProvisionRole) + "/jaws-" + i.BindingID
 }
 
+type layout bool
+
+const (
+	rootLayout  layout = false
+	childLayout layout = true
+)
+
+func (l layout) address(addr string) string {
+	if l == childLayout {
+		return childName + "." + addr
+	}
+	return addr
+}
+
 type run struct {
-	dir string
-	env []string
+	dir            string
+	env            []string
+	registryDigest string
 }
 
 func (r run) tofu(ctx context.Context, args ...string) ([]byte, error) {
+	if r.registryDigest != "" {
+		if err := verifyRegistry(r.dir, r.registryDigest); err != nil {
+			return nil, err
+		}
+	}
 	cmd := exec.CommandContext(ctx, filepath.Join(r.dir, "tofu"), args...)
 	cmd.Dir = r.dir
 	cmd.Env = r.env
@@ -62,9 +82,29 @@ func (e *Engine) backendArgs(i Intent) ([]string, error) {
 	return init, nil
 }
 
-func (e *Engine) workspace(ctx context.Context, i Intent, c clients, dir string) (run, error) {
+func (e *Engine) installRoot(ctx context.Context, dir string) (run, error) {
 	r := run{dir: dir}
-	if err := install(dir, e.archive); err != nil {
+	if err := install(dir, e.archive, e.layout == childLayout); err != nil {
+		return r, err
+	}
+	if e.layout == childLayout {
+		// The registry's Git transport also invokes system utilities. Fetch with
+		// an isolated home, no customer credentials, and only HTTPS enabled.
+		r.env = []string{"HOME=" + dir, "PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_ALLOW_PROTOCOL=https", "GIT_TERMINAL_PROMPT=0"}
+		if _, err := r.tofu(ctx, "get", "-no-color"); err != nil {
+			return r, err
+		}
+		r.registryDigest = RegistryDigest
+		if err := verifyRegistry(dir, RegistryDigest); err != nil {
+			return r, err
+		}
+	}
+	return r, nil
+}
+
+func (e *Engine) workspace(ctx context.Context, i Intent, c clients, dir string) (run, error) {
+	r, err := e.installRoot(ctx, dir)
+	if err != nil {
 		return r, err
 	}
 	cred, err := c.tooling.Credentials.Retrieve(ctx)
@@ -90,69 +130,118 @@ func (e *Engine) workspace(ctx context.Context, i Intent, c clients, dir string)
 	return r, err
 }
 
-func checkState(data []byte, i Intent) (bool, error) {
+type stateModule struct {
+	Address   string
+	Children  []stateModule `json:"child_modules"`
+	Resources []struct {
+		Address string
+		Values  struct {
+			ID, Bucket string
+			Tags       map[string]string
+		}
+	}
+}
+
+type inspectedState struct{ tracked, moving bool }
+
+func (l layout) checkState(data []byte, i Intent) (inspectedState, error) {
 	var doc struct {
 		FormatVersion string `json:"format_version"`
 		Values        struct {
-			Root struct {
-				Children  []json.RawMessage `json:"child_modules"`
-				Resources []struct {
-					Address string
-					Values  struct {
-						ID, Bucket string
-						Tags       map[string]string
-					}
-				}
-			} `json:"root_module"`
+			Root stateModule `json:"root_module"`
 		}
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return false, err
+		return inspectedState{}, err
 	}
-	if !strings.HasPrefix(doc.FormatVersion, "1.") || len(doc.Values.Root.Children) != 0 {
-		return false, errors.New("unknown engine state; reconcile binding")
+	m := doc.Values.Root
+	if !strings.HasPrefix(doc.FormatVersion, "1.") || m.Address != "" {
+		return inspectedState{}, errors.New("unknown engine state; reconcile binding")
 	}
-	tracked := false
-	for _, r := range doc.Values.Root.Resources {
-		if !slices.Contains(addresses, r.Address) || r.Values.Bucket != i.PhysicalName {
-			return false, errors.New("engine state contains another binding")
+	stored := rootLayout
+	if len(m.Children) != 0 {
+		if l != childLayout || len(m.Children) != 1 || len(m.Resources) != 0 ||
+			m.Children[0].Address != childName || len(m.Children[0].Children) != 0 {
+			return inspectedState{}, errors.New("unexpected module in bucket state; reconcile binding")
 		}
-		if r.Address == addresses[0] {
+		m = m.Children[0]
+		stored = childLayout
+	}
+	result := inspectedState{moving: l == childLayout && stored == rootLayout && len(m.Resources) != 0}
+	seen := map[string]bool{}
+	for _, r := range m.Resources {
+		base := strings.TrimPrefix(r.Address, childName+".")
+		if seen[r.Address] || !slices.Contains(addresses, base) || r.Address != stored.address(base) || r.Values.Bucket != i.PhysicalName {
+			return inspectedState{}, errors.New("engine state contains another binding or an unexpected address")
+		}
+		seen[r.Address] = true
+		if base == addresses[0] {
 			if r.Values.ID != i.PhysicalName || (r.Values.Tags["JAWSBinding"] != "" && r.Values.Tags["JAWSBinding"] != i.BindingID) {
-				return false, errors.New("conflicting S3 ownership in engine state")
+				return inspectedState{}, errors.New("conflicting S3 ownership in engine state")
 			}
-			tracked = true
+			result.tracked = true
 		}
 	}
-	return tracked, nil
+	if result.moving && len(seen) != len(addresses) {
+		return inspectedState{}, errors.New("incomplete legacy state; finish reconciliation with the previous module pin")
+	}
+	return result, nil
 }
 
-func checkPlan(data []byte, present bool) error {
+func (l layout) checkPlan(data []byte, present, moving bool) error {
 	var doc struct {
 		FormatVersion string `json:"format_version"`
+		Errored       bool
 		Changes       []struct {
-			Address string
-			Change  struct{ Actions []string }
+			Address  string
+			Previous string `json:"previous_address"`
+			Change   struct{ Actions []string }
 		} `json:"resource_changes"`
+		Drift []json.RawMessage `json:"resource_drift"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return err
 	}
-	if !strings.HasPrefix(doc.FormatVersion, "1.") || len(doc.Changes) != len(addresses) {
+	if doc.Errored || !strings.HasPrefix(doc.FormatVersion, "1.") || len(doc.Changes) != len(addresses) {
 		return errors.New("incomplete OpenTofu plan")
+	}
+	if moving && (l != childLayout || !present || len(doc.Drift) != 0) {
+		return errors.New("bucket migration requires an existing bucket and a drift-free plan")
 	}
 	seen := map[string]bool{}
 	for _, r := range doc.Changes {
+		base := strings.TrimPrefix(r.Address, childName+".")
 		a := r.Change.Actions
-		if seen[r.Address] || !slices.Contains(addresses, r.Address) || len(a) != 1 || !slices.Contains([]string{"no-op", "create", "update"}, a[0]) {
+		if seen[r.Address] || !slices.Contains(addresses, base) || r.Address != l.address(base) ||
+			len(a) != 1 || !slices.Contains([]string{"no-op", "create", "update"}, a[0]) {
 			return errors.New("unexpected or destructive bucket plan; reconcile binding")
 		}
-		if r.Address == addresses[0] && (a[0] == "create") == present {
+		if moving {
+			if r.Previous != base || a[0] != "no-op" {
+				return errors.New("bucket migration requires six unchanged resources with their exact previous addresses")
+			}
+		} else if r.Previous != "" {
+			return errors.New("unexpected move in bucket plan")
+		}
+		if base == addresses[0] && (a[0] == "create") == present {
 			return errors.New("bucket creation plan disagrees with observed ownership")
 		}
 		seen[r.Address] = true
 	}
 	return nil
+}
+
+// State repair is allowed only after the independent S3 and CloudTrail checks
+// establish ownership. The import targets the selected execution layout.
+func (l layout) resume(ctx context.Context, r run, c clients, i Intent, tracked bool) error {
+	if err := prove(ctx, c, i, tracked); err != nil {
+		return err
+	}
+	if tracked {
+		return nil
+	}
+	_, err := r.tofu(ctx, "import", "-input=false", "-no-color", "-lock-timeout=60s", l.address(addresses[0]), i.PhysicalName)
+	return err
 }
 
 // Ensure receives an admitted immutable reservation. Any error leaves the
@@ -181,10 +270,11 @@ func (e *Engine) Ensure(ctx context.Context, i Intent, previouslyReady bool) err
 	if err != nil {
 		return err
 	}
-	tracked, err := checkState(raw, i)
+	state, err := e.layout.checkState(raw, i)
 	if err != nil {
 		return err
 	}
+	tracked := state.tracked
 	if previouslyReady && !tracked {
 		return errors.New("ready binding lacks its recorded bucket state; hold for owner reconciliation")
 	}
@@ -193,13 +283,8 @@ func (e *Engine) Ensure(ctx context.Context, i Intent, previouslyReady bool) err
 		return fmt.Errorf("cannot establish bucket ownership: %w", err)
 	}
 	if present {
-		if err := prove(ctx, c, i, tracked); err != nil {
+		if err := e.layout.resume(ctx, r, c, i, tracked); err != nil {
 			return err
-		}
-		if !tracked {
-			if _, err := r.tofu(ctx, "import", "-input=false", "-no-color", "-lock-timeout=60s", addresses[0], i.PhysicalName); err != nil {
-				return err
-			}
 		}
 	} else {
 		if tracked || previouslyReady {
@@ -216,7 +301,7 @@ func (e *Engine) Ensure(ctx context.Context, i Intent, previouslyReady bool) err
 	if err != nil {
 		return err
 	}
-	if err := checkPlan(raw, present); err != nil {
+	if err := e.layout.checkPlan(raw, present, state.moving); err != nil {
 		return err
 	}
 	current, err := exists(ctx, c.bucket, i.PhysicalName, i.Account, i.Region)
@@ -238,7 +323,7 @@ func (e *Engine) Ensure(ctx context.Context, i Intent, previouslyReady bool) err
 	}
 	output, err := r.tofu(ctx, "apply", "-json", "-input=false", "-lock-timeout=60s", "reviewed.tfplan")
 	if err != nil {
-		return applyError(output, err, i.PhysicalName, !present)
+		return e.layout.applyError(output, err, i.PhysicalName, !present)
 	}
 	liveTag, err := tag(ctx, c.bucket, i)
 	if err != nil {
@@ -257,7 +342,7 @@ var ErrNameTaken = errors.New("S3 rejected the reviewed bucket name; reconcile t
 
 var createConflict = regexp.MustCompile(`^operation error S3: CreateBucket, https response error StatusCode: 409, RequestID: [A-Za-z0-9-]+, HostID: [A-Za-z0-9/+=_-]+, (?:api error )?BucketAlreadyExists:`)
 
-func applyError(output []byte, cause error, physical string, creating bool) error {
+func (l layout) applyError(output []byte, cause error, physical string, creating bool) error {
 	decoder := json.NewDecoder(bytes.NewReader(output))
 	var messages []string
 	confirmed := false
@@ -278,7 +363,7 @@ func applyError(output []byte, cause error, physical string, creating bool) erro
 		}
 		messages = append(messages, d.Summary)
 		detail, ok := strings.CutPrefix(d.Summary, "creating S3 Bucket ("+physical+"): ")
-		if creating && ok && d.Address == addresses[0] && createConflict.MatchString(detail) {
+		if creating && ok && d.Address == l.address(addresses[0]) && createConflict.MatchString(detail) {
 			confirmed = true
 		}
 	}
@@ -311,7 +396,7 @@ func (e *Engine) VerifyConflict(ctx context.Context, i Intent) error {
 	if err != nil {
 		return err
 	}
-	if err := checkEmptyState(raw); err != nil {
+	if err := e.layout.checkEmptyState(raw); err != nil {
 		return err
 	}
 	owned, err := accountOwns(ctx, c.bucket, i.PhysicalName)
@@ -328,21 +413,26 @@ func (e *Engine) VerifyConflict(ctx context.Context, i Intent) error {
 	return nil
 }
 
-func checkEmptyState(data []byte) error {
+func (l layout) checkEmptyState(data []byte) error {
 	var doc struct {
 		FormatVersion string `json:"format_version"`
 		Values        struct {
-			Root struct {
-				Children  []json.RawMessage `json:"child_modules"`
-				Resources []json.RawMessage `json:"resources"`
-			} `json:"root_module"`
-		} `json:"values"`
+			Root stateModule `json:"root_module"`
+		}
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return err
 	}
-	if !strings.HasPrefix(doc.FormatVersion, "1.") || len(doc.Values.Root.Children) != 0 || len(doc.Values.Root.Resources) != 0 {
+	m := doc.Values.Root
+	if !strings.HasPrefix(doc.FormatVersion, "1.") || m.Address != "" || len(m.Resources) != 0 {
 		return errors.New("state is unknown or contains managed resources; hold reservation")
 	}
-	return nil
+	if len(m.Children) == 0 {
+		return nil
+	}
+	if l == childLayout && len(m.Children) == 1 && m.Children[0].Address == childName &&
+		len(m.Children[0].Resources) == 0 && len(m.Children[0].Children) == 0 {
+		return nil
+	}
+	return errors.New("bucket state contains resources or unexpected child modules; hold reservation")
 }

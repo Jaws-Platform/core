@@ -22,6 +22,7 @@ type Intent struct{ BindingID, PhysicalName, Account, Region, ProvisionRole, Dat
 type Engine struct {
 	cfg     Config
 	archive []byte
+	layout  layout
 }
 
 var (
@@ -51,13 +52,14 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Engine{cfg, archive}, nil
+	return &Engine{cfg: cfg, archive: archive}, nil
 }
 
 // WithBackend selects the reservation's protected state location while retaining
 // the verified executable and the enrolled tooling account.
-func (e Engine) WithBackend(bucket, region, kmsKey string) (*Engine, error) {
+func (e Engine) WithBackend(bucket, region, kmsKey string, registry bool) (*Engine, error) {
 	e.cfg.StateBucket, e.cfg.StateRegion, e.cfg.StateKMSKey = bucket, region, kmsKey
+	e.layout = layout(registry)
 	if err := e.cfg.validate(); err != nil {
 		return nil, err
 	}

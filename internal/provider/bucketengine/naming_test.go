@@ -157,7 +157,7 @@ func TestKnownCreateCollisionDiagnostic(t *testing.T) {
 		{"lost response", nil, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := applyError(tc.output, errors.New("exit 1"), "finance-results", tc.creating)
+			err := rootLayout.applyError(tc.output, errors.New("exit 1"), "finance-results", tc.creating)
 			if err == nil || errors.Is(err, ErrNameTaken) != tc.conflict {
 				t.Fatal(err)
 			}
@@ -167,7 +167,7 @@ func TestKnownCreateCollisionDiagnostic(t *testing.T) {
 
 func TestRecordedStateAndLockTargets(t *testing.T) {
 	e := Engine{cfg: Config{StateBucket: "new-state", StateRegion: "us-west-2", ToolingAccount: "444455556666"}}
-	saved, err := e.WithBackend("old-state", "us-east-1", "")
+	saved, err := e.WithBackend("old-state", "us-east-1", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,11 +189,11 @@ func TestRecordedStateAndLockTargets(t *testing.T) {
 }
 
 func TestVerifyCollisionRequiresEmptyStateAndCompleteAccountListing(t *testing.T) {
-	if err := checkEmptyState([]byte(`{"format_version":"1.0"}`)); err != nil {
+	if err := rootLayout.checkEmptyState([]byte(`{"format_version":"1.0"}`)); err != nil {
 		t.Fatal(err)
 	}
 	for _, d := range []string{"", `{"format_version":"2.0"}`, `{"format_version":"1.0","values":{"root_module":{"resources":[{}]}}}`, `{"format_version":"1.0","values":{"root_module":{"child_modules":[{}]}}}`} {
-		if checkEmptyState([]byte(d)) == nil {
+		if rootLayout.checkEmptyState([]byte(d)) == nil {
 			t.Fatal(d)
 		}
 	}

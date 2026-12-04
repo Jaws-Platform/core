@@ -32,6 +32,35 @@ func openBucketProviders(ctx context.Context, op bucketOperator, tooling string)
 	return ledger, awsBucketEngine{engine: engine, operator: op, tooling: tooling}, nil
 }
 
+// Existing bindings select the embedded root until the protected operator adds
+// the exact digest for that binding. New reservations also record their pin so
+// editing target defaults cannot redirect an interrupted or existing bucket.
+func (op bucketOperator) registryModule(b bucket.Binding) (bool, error) {
+	digest, qualified := op.QualifiedModules[b.ID]
+	if !qualified {
+		digest = b.InitialModule
+		if digest == "" {
+			return false, nil
+		}
+	}
+	if digest != bucketengine.RegistryDigest {
+		return false, errors.New("bucket module selection requires the reviewed registry digest supported by this Core release")
+	}
+	return true, nil
+}
+
+func (op bucketOperator) setModulePin(p *bucket.Plan, b bucket.Binding) error {
+	registry, err := op.registryModule(b)
+	if err != nil {
+		return err
+	}
+	if registry {
+		p.Module, p.ModuleSource = bucketengine.RegistryDigest, bucketengine.RegistrySource
+		p.ModuleVersion, p.ModuleCommit = bucketengine.RegistryVersion, bucketengine.RegistryCommit
+	}
+	return nil
+}
+
 type awsBucketEngine struct {
 	engine   *bucketengine.Engine
 	operator bucketOperator
@@ -46,7 +75,11 @@ func (e awsBucketEngine) backend(b bucket.Binding) (*bucketengine.Engine, error)
 	if err != nil {
 		return nil, err
 	}
-	return e.engine.WithBackend(backend.Bucket, backend.Region, backend.KMSKey)
+	registry, err := e.operator.registryModule(b)
+	if err != nil {
+		return nil, err
+	}
+	return e.engine.WithBackend(backend.Bucket, backend.Region, backend.KMSKey, registry)
 }
 
 func (e awsBucketEngine) NameTaken(ctx context.Context, b bucket.Binding) (bool, error) {
