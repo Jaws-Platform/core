@@ -26,10 +26,10 @@ type Platform struct {
 }
 
 type onboarding struct {
-	Organization, Repository, Site string
-	Pipelines                      []string
-	Environments                   map[string]string
-	ImageSources                   []string `json:"image_sources"`
+	Repository, Site string
+	Pipelines        []string
+	Environments     map[string]string
+	ImageSources     []string `json:"image_sources"`
 }
 
 type gate struct {
@@ -176,8 +176,8 @@ func (p *Platform) LoadProject(path, repo string) (*Project, error) {
 	if !ok {
 		return nil, proj.problem("project", "%q is not onboarded", proj.Name)
 	}
-	if expected := entry.Organization + "/" + entry.Repository; repo != "" && repo != expected {
-		return nil, proj.problem("project", "repository %q does not match %q", repo, expected)
+	if repo != "" && repo != entry.Repository {
+		return nil, proj.problem("project", "repository URL must match the enrolled URL %q exactly", entry.Repository)
 	}
 	for _, kind := range []string{"deployment", "job"} {
 		ops := proj.Deployment

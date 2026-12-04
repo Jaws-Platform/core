@@ -17,6 +17,7 @@ import (
 )
 
 const examples = "../../third_party/contract/examples"
+const docsRepository = "https://github.com/example-org/product-docs"
 
 func must(t *testing.T, err error) {
 	t.Helper()
@@ -63,7 +64,7 @@ func newFixture(t *testing.T) fixture {
 }
 
 func (f fixture) args(command string, extra ...string) []string {
-	args := []string{command, "--platform", f.platform, "--project", f.project, "--repository", "example-org/product-docs", "--deployment", "publish", "--artifact", f.artifact}
+	args := []string{command, "--platform", f.platform, "--project", f.project, "--repository", docsRepository, "--deployment", "publish", "--artifact", f.artifact}
 	return append(args, extra...)
 }
 
@@ -94,7 +95,7 @@ func TestValidateProjects(t *testing.T) {
 	files, err := filepath.Glob(examples + "/projects/*.hcl")
 	must(t, err)
 	checkCLI(t, 0, append(args, files...), "forecast: deployment release -> api-release, job train -> model-training", "docs: deployment publish -> public-site", "handbook:")
-	write(t, f.project, "contract_version = \"0.3.0\"\nproject = \"docs\"\n")
+	write(t, f.project, "contract_version = \"0.4.0\"\nproject = \"docs\"\n")
 	checkCLI(t, 0, append(args, f.project), "no delegated operations")
 	checkCLI(t, 2, append(args, f.project, f.project), "duplicate project")
 	checkCLI(t, 2, append(args, examples+"/rejected/retarget.hcl"), "deployment.publish.inputs.site")
@@ -102,7 +103,7 @@ func TestValidateProjects(t *testing.T) {
 
 func TestProjectValidation(t *testing.T) {
 	cases := []struct{ test, project, old, new, want string }{
-		{"wrong version", "docs", "0.3.0", "0.2.0", "contract_version"},
+		{"wrong version", "docs", "0.4.0", "0.3.0", "contract_version"},
 		{"duplicate attribute", "docs", "contract_version =", "project = \"docs\"\ncontract_version =", "redefined"},
 		{"duplicate block", "docs", "deployment \"publish\" {", "deployment \"publish\" {}\ndeployment \"publish\" {", "duplicate block"},
 		{"undelegated site", "docs", "directory = \"site\"", "directory = \"site\", site = \"other\"", "deployment.publish.inputs.site"},
@@ -128,7 +129,7 @@ func TestProjectValidation(t *testing.T) {
 func TestPlatformValidation(t *testing.T) {
 	cases := []struct{ registry, old, new, want string }{
 		{"onboarding", "[\"staff-site\"]", "[\"public-site\"]", "audience"},
-		{"onboarding", "site         = \"staff-handbook\"", "site         = \"missing\"", "unknown site"},
+		{"onboarding", "\"staff-handbook\"", "\"missing\"", "unknown site"},
 		{"onboarding", "dev = \"development\"", "dev = \"missing\"", "environments.dev: unknown account"},
 		{"accounts", "222222222222", "111111111111", "account ID already registered"},
 		{"sites", "site \"staff-handbook\"", "site \"product-docs\"", "duplicate block label"},
@@ -170,9 +171,6 @@ func TestInventoryPreview(t *testing.T) {
 	if checkCLI(t, 0, args) != out || read(t, f.inventory) != original {
 		t.Fatal("preview changed inputs or output")
 	}
-	args[slices.Index(args, "--repository")+1] = "other/project"
-	checkCLI(t, 2, args, "repository")
-	args = f.args("preview", "--inventory", f.inventory)
 	write(t, f.inventory, `{"destination":"another-site","files":{}}`)
 	checkCLI(t, 2, args, "destination")
 	write(t, f.inventory, `{"destination":"product-docs","files":{"index.html":"unknown"}}`)
@@ -184,11 +182,31 @@ func TestInventoryPreview(t *testing.T) {
 	checkCLI(t, 2, args, "deployment.publish.uses")
 }
 
+func TestRepositoryURLMatching(t *testing.T) {
+	f := newFixture(t)
+	registry := filepath.Join(filepath.Dir(f.platform), "registries", "onboarding.hcl")
+	const enrolled = "https://git.example.com/engineering/platform/docs"
+	replace(t, registry, docsRepository, enrolled)
+	args := f.args("preview", "--inventory", f.inventory)
+	i := slices.Index(args, "--repository") + 1
+	args[i] = enrolled
+	checkCLI(t, 0, args, "product-docs")
+	for _, other := range []string{
+		"https://gitlab.com/engineering/platform/docs",
+		"https://git.example.com/engineering/Platform/docs",
+		"engineering/platform/docs",
+		"example-org/product-docs",
+	} {
+		args[i] = other
+		checkCLI(t, 2, args, "repository URL must match", enrolled)
+	}
+}
+
 func TestPrivateSitePreview(t *testing.T) {
 	f := newFixture(t)
 	f.project = examples + "/projects/handbook.hcl"
 	args := f.args("preview", "--inventory", f.inventory)
-	args[slices.Index(args, "--repository")+1] = "example-org/staff-handbook"
+	args[slices.Index(args, "--repository")+1] = "https://gitlab.com/example-org/staff-handbook"
 	checkCLI(t, 2, args, "design-only")
 }
 

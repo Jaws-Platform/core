@@ -94,7 +94,7 @@ func siteOptions(command string, args []string, stderr io.Writer) (options, erro
 	f.SetOutput(stderr)
 	f.StringVar(&o.platform, "platform", "", "platform HCL file")
 	f.StringVar(&o.project, "project", "", "project HCL file")
-	f.StringVar(&o.repository, "repository", "", "simulated owner/repository")
+	f.StringVar(&o.repository, "repository", "", "full HTTPS repository URL from platform onboarding")
 	f.StringVar(&o.deployment, "deployment", "", "project deployment label")
 	f.StringVar(&o.deployment, "workflow", "", "alias for --deployment")
 	f.StringVar(&o.artifact, "artifact", "", "build artifact root")

@@ -13,7 +13,7 @@ setup: contract
 demo: setup
 	@$(CLI) preview \
 		--platform $(CONTRACT_EXAMPLES)/platform/platform.hcl --project $(CONTRACT_EXAMPLES)/projects/docs.hcl \
-		--repository example-org/product-docs --deployment publish \
+		--repository https://github.com/example-org/product-docs --deployment publish \
 		--artifact $(EXAMPLE)/artifact --inventory $(EXAMPLE)/inventory.json
 
 review: setup

@@ -17,9 +17,11 @@ make demo
 make review test
 ```
 
-Setup builds a native Go executable at `bin/jaws-core`. The binary embeds the platform and project schemas from [v0.3.0](https://github.com/Jaws-Platform/contract/releases/tag/v0.3.0), pinned to `924a5733a00b34ad7ce7234a1d1fea78b23aebc6`. A fresh build fetches the pinned public contract submodule and the Go dependencies. You can copy the built executable to another directory and run it offline. The local demo reads files from the checkout and requires no AWS credentials.
+Setup builds a native Go executable at `bin/jaws-core`. The binary embeds the platform and project schemas for contract 0.4.0 from the [pinned contract submodule](third_party/contract). A fresh build fetches that exact commit and the Go dependencies. You can copy the built executable to another directory and run it offline. The local demo reads files from the checkout and requires no AWS credentials.
 
-When upgrading from Core v0.1.0, replace `python -m jaws_core` with the compiled executable. The contract checkout has moved from `vendor/contract` to `third_party/contract`. Existing platform and project declarations still use contract v0.3.0.
+When upgrading from Core v0.1.0, replace `python -m jaws_core` with the compiled executable. The contract checkout has moved from `vendor/contract` to `third_party/contract`.
+
+To upgrade declarations from contract v0.3.0, set `contract_version = "0.4.0"` in both platform and project HCL. In each onboarding block replace `organization` and the short repository name with one `repository` containing the full HTTPS URL. Supply that same URL to `--repository`. Finish an in-progress publish with its original Core binary and plan before upgrading. Generate a fresh preview with the new version for subsequent publishes.
 
 The demo uses the released docs project and a synthetic build and inventory. The site owns its index and stylesheet. Its existing operator notes stay protected.
 
@@ -29,21 +31,21 @@ overwrite  index.html
 retain     retained/notes.txt
 ```
 
-To use your own declarations and artifact after setup, substitute your paths and repository identity in this example.
+To use your own declarations and artifact after setup, substitute your paths and enrolled repository URL in this example.
 
 ```sh
 ./bin/jaws-core preview \
   --platform third_party/contract/examples/platform/platform.hcl \
   --project third_party/contract/examples/projects/docs.hcl \
-  --repository example-org/product-docs --deployment publish \
+  --repository https://github.com/example-org/product-docs --deployment publish \
   --artifact examples/docs-site/artifact --inventory examples/docs-site/inventory.json
 ```
 
-The repository argument simulates caller identity for this local preview. Exit status 0 means the plan completed, 1 means an ownership conflict and 2 means invalid inputs or an unsupported operation. Use `make review` to validate the projects included in the pinned contract. [Public fixture](examples/docs-site) · [Contribution guide](CONTRIBUTING.md)
+Core compares the caller-supplied URL to the enrolled URL exactly as written, including the host and full path. This comparison runs offline. The CI integration is responsible for authenticating the caller and binding its identity to the enrolled repository before granting publish credentials. Exit status 0 means the plan completed, 1 means an ownership conflict and 2 means invalid inputs or an unsupported operation. Use `make review` to validate the projects included in the pinned contract. [Public fixture](examples/docs-site) · [Contribution guide](CONTRIBUTING.md)
 
 ## Publish to a disposable local site
 
-Core can publish public-site files with just the CLI, an artifact and the platform and project declarations. The project selects the build directory. The platform binds that repository to its site and owned file keys. For this local exercise the operator supplies the physical target directory and a simulated repository identity.
+Core can publish public-site files with just the CLI, an artifact and the platform and project declarations. The project selects the build directory. The platform binds that repository to its site and owned file keys. For this local exercise the operator supplies the physical target directory and the enrolled repository URL.
 
 From the checkout, run `make setup`, then run these commands in Bash or Zsh:
 
@@ -56,7 +58,7 @@ printf 'Operator notes\n' > "$workspace/served/notes.txt"
 site_args=(
   --platform third_party/contract/examples/platform/platform.hcl
   --project third_party/contract/examples/projects/docs.hcl
-  --repository example-org/product-docs --deployment publish
+  --repository https://github.com/example-org/product-docs --deployment publish
   --artifact examples/docs-site/artifact --target "$workspace/served"
 )
 ./bin/jaws-core preview "${site_args[@]}" --plan "$workspace/first.json"
@@ -80,7 +82,7 @@ A platform operator can compare a local build with the current contents of an ex
 ./bin/jaws-core preview \
   --platform third_party/contract/examples/platform/platform.hcl \
   --project third_party/contract/examples/projects/docs.hcl \
-  --repository example-org/product-docs --deployment publish \
+  --repository https://github.com/example-org/product-docs --deployment publish \
   --artifact examples/docs-site/artifact --s3-binding /path/to/operator/s3-binding.json
 ```
 
@@ -108,7 +110,7 @@ The existing bucket must have versioning enabled, `BucketOwnerEnforced` ownershi
 
 The bound CloudFront distribution must be enabled, deployed and owned by the expected account. It must serve this HTTPS root URL as its sole alias, with one default cache behavior pointing to the bound regional S3 origin and prefix. Additional cache behaviors, origin failover, staged traffic splits and Lambda@Edge associations are unsupported. The operator is responsible for any installed CloudFront Functions, including directory-index rewrites.
 
-**Give the publisher an exclusive window.** Pause other writers to the prefix, wait for in-flight work, and hold the routing configuration steady from preview through completion or recovery. S3 operations are conditional per object. Readers can see a mixed release during the update. Protect the binding and plan in the operator workspace. The repository argument selects the declared enrollment; AWS credentials supply the actual cloud authority.
+**Give the publisher an exclusive window.** Pause other writers to the prefix, wait for in-flight work, and hold the routing configuration steady from preview through completion or recovery. S3 operations are conditional per object. Readers can see a mixed release during the update. Protect the binding and plan in the operator workspace. The repository URL must match the project's enrollment. The AWS role determines which cloud operations the runner may perform.
 
 From the checkout, put your binding at the indicated path and use a fresh plan filename outside the artifact. The commands below use Bash or Zsh.
 
@@ -118,7 +120,7 @@ plan="$workspace/site-plan.json"
 site_args=(
   --platform third_party/contract/examples/platform/platform.hcl
   --project third_party/contract/examples/projects/docs.hcl
-  --repository example-org/product-docs --deployment publish
+  --repository https://github.com/example-org/product-docs --deployment publish
   --artifact examples/docs-site/artifact
   --s3-binding /path/to/operator/s3-binding.json
 )
