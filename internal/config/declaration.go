@@ -34,6 +34,13 @@ type declaration struct {
 	revision  string
 }
 
+// These contract versions grant pipelines at the repository level. Validation
+// still requires the exact schema pinned in the binary for normal operations.
+func (d *declaration) legacyOperations() bool {
+	version := d.data["contract_version"]
+	return version == "0.5.0" || version == "0.6.0"
+}
+
 func (d *declaration) problem(field, format string, args ...any) error {
 	loc := hcl.Range{Filename: d.path, Start: hcl.Pos{Line: 1}}
 	for key := field; key != ""; {
@@ -233,8 +240,7 @@ func (d *declaration) loadRegistries() error {
 	return nil
 }
 
-// Validate the normalized literal data against the released schema before decoding typed policy.
-func readDeclaration(path, typ string, out any) (*declaration, error) {
+func readDeclaration(path, typ string) (*declaration, error) {
 	allowed := []string{"deployment", "job", "resource"}
 	if typ == "platform" {
 		allowed = slices.Collect(maps.Values(registryBlocks))
@@ -248,25 +254,29 @@ func readDeclaration(path, typ string, out any) (*declaration, error) {
 			return nil, err
 		}
 	}
+	return d, nil
+}
+
+func (d *declaration) validate(typ string) error {
 	name := typ + ".schema.json"
 	file, err := contract.Schemas().Open(name)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer file.Close()
 	resource, err := jsonschema.UnmarshalJSON(file)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	c := jsonschema.NewCompiler()
 	c.AssertFormat()
 	c.UseRegexpEngine(compilePattern)
 	if err = c.AddResource(name, resource); err != nil {
-		return nil, err
+		return err
 	}
 	schema, err := c.Compile(name)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err = schema.Validate(d.data); err != nil {
 		var v *jsonschema.ValidationError
@@ -278,17 +288,21 @@ func readDeclaration(path, typ string, out any) (*declaration, error) {
 			if extra, ok := v.ErrorKind.(*kind.AdditionalProperties); ok && len(extra.Properties) > 0 {
 				parts = append(slices.Clone(parts), extra.Properties[0])
 			}
-			return nil, d.problem(strings.Join(parts, "."), "%s", v)
+			return d.problem(strings.Join(parts, "."), "%s", v)
 		}
-		return nil, err
+		return err
 	}
+	return nil
+}
+
+func (d *declaration) decode(out any) error {
 	raw, err := json.Marshal(d.data)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	// JSON orders the normalized map keys and includes the contents of every loaded registry.
 	d.revision = fmt.Sprintf("%x", sha256.Sum256(raw))
-	return d, json.Unmarshal(raw, out)
+	return json.Unmarshal(raw, out)
 }
 
 // The contract uses ECMAScript patterns, including Unicode escapes in file keys.

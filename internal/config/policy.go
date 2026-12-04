@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -28,17 +29,24 @@ type Platform struct {
 }
 
 type onboarding struct {
-	Repository, Site string
-	NamePrefix       string `json:"name_prefix"`
-	Pipelines        []string
-	Environments     map[string]string
-	ImageSources     []string                 `json:"image_sources"`
-	Grants           map[string]resourceGrant `json:"resource_grants"`
+	Repository, Site  string
+	NamePrefix        string   `json:"name_prefix"`
+	Pipelines         []string // flat pipeline grants in 0.5.0 and 0.6.0
+	Jobs, Deployments map[string]operationBinding
+	Environments      map[string]string
+	ImageSources      []string                 `json:"image_sources"`
+	Grants            map[string]resourceGrant `json:"resource_grants"`
 }
 
 type gate struct {
-	Test       string
-	Evaluation *struct{ Producer string } `json:"verified_evaluation"`
+	Test       string `json:"test,omitempty"`
+	Approval   string `json:"approval,omitempty"`
+	HealthyFor string `json:"healthy_for,omitempty"`
+	Evaluation *struct {
+		Producer string `json:"producer"`
+		Baseline string `json:"baseline"`
+		Reuse    string `json:"reuse"`
+	} `json:"verified_evaluation,omitempty"`
 }
 
 type pipeline struct {
@@ -54,9 +62,14 @@ type pipeline struct {
 	}
 }
 
+type operationBinding struct {
+	Pipeline, Service string
+}
+
 type operation struct {
-	Uses   string
-	Inputs map[string]any
+	operationBinding `json:"-"`
+	Uses             string // flat pipeline grants in 0.5.0 and 0.6.0
+	Inputs           map[string]any
 }
 
 type Project struct {
@@ -67,6 +80,7 @@ type Project struct {
 }
 
 type SiteBinding struct {
+	Pipeline  string   `json:"pipeline,omitempty"`
 	Project   string   `json:"project"`
 	Site      string   `json:"site"`
 	URL       string   `json:"url"`
@@ -75,12 +89,40 @@ type SiteBinding struct {
 }
 
 func LoadPlatform(path string) (*Platform, error) {
-	p := new(Platform)
-	d, err := readDeclaration(path, "platform", p)
+	return loadPlatform(path, nil)
+}
+
+// ReviewPlatform reports upgrade findings even when the pinned schema rejects the old version.
+func ReviewPlatform(path string, warn func(error)) (*Platform, error) {
+	return loadPlatform(path, warn)
+}
+
+func loadPlatform(path string, warn func(error)) (*Platform, error) {
+	d, err := readDeclaration(path, "platform")
 	if err != nil {
 		return nil, err
 	}
-	p.declaration = d
+	p := &Platform{declaration: d}
+	legacy := d.legacyOperations()
+	// Reading the old bindings is diagnostic only. Every operation still has to
+	// pass the schema embedded in this build before it can use the platform.
+	decodeErr := d.decode(p)
+	if legacy && warn != nil && decodeErr == nil {
+		if findings := p.legacyStageFindings(); findings != nil {
+			warn(findings)
+		}
+	}
+	if err := d.validate("platform"); err != nil {
+		return nil, err
+	}
+	if decodeErr != nil {
+		return nil, decodeErr
+	}
+	if !legacy {
+		if err := p.stageAccountConflicts(); err != nil {
+			return nil, err
+		}
+	}
 	p.PolicyRevision = d.revision
 	if _, ok := p.Accounts[p.Tooling]; p.Tooling != "" && !ok {
 		return nil, p.problem("tooling_account", "select a registered tooling account")
@@ -104,9 +146,11 @@ func LoadPlatform(path string) (*Platform, error) {
 			}
 		}
 	}
-	for name, entry := range p.Onboarding {
+	services := make(map[serviceTarget]serviceGrant)
+	for _, name := range slices.Sorted(maps.Keys(p.Onboarding)) {
+		entry := p.Onboarding[name]
 		field := "onboarding." + name
-		site, ok := p.Sites[entry.Site]
+		_, ok := p.Sites[entry.Site]
 		if entry.Site != "" && !ok {
 			return nil, p.problem(field+".site", "unknown site %q", entry.Site)
 		}
@@ -118,31 +162,8 @@ func LoadPlatform(path string) (*Platform, error) {
 		if err := p.checkResourceGrants(name, entry); err != nil {
 			return nil, err
 		}
-		for _, alias := range entry.Pipelines {
-			pipe, ok := p.Pipelines[alias]
-			if !ok {
-				return nil, p.problem(field+".pipelines", "unknown pipeline %q", alias)
-			}
-			switch pipe.Workload {
-			case "site-publish", "private-site":
-				if entry.Site == "" {
-					return nil, p.problem(field, "%s requires a site", alias)
-				}
-				if (len(site.Audience) > 0) != (pipe.Workload == "private-site") {
-					return nil, p.problem(field+".site", "site audience and pipeline disagree")
-				}
-			case "container-service":
-				seen := map[string]bool{}
-				for _, stage := range pipe.Stages {
-					if _, ok := entry.Environments[stage.Target]; !ok || seen[stage.Target] {
-						return nil, p.problem(field, "release stages need distinct, bound environments")
-					}
-					seen[stage.Target] = true
-				}
-				if len(entry.ImageSources) == 0 {
-					return nil, p.problem(field, "service releases require an approved image source")
-				}
-			}
+		if err := p.checkEnrollment(name, entry, services); err != nil {
+			return nil, err
 		}
 	}
 	return p, p.checkGates(nil)
@@ -164,7 +185,10 @@ func (p *Platform) checkGates(reviewed map[string]*Project) error {
 					if _, exists := p.Onboarding[producer]; !exists || !ok || job == "" || strings.Contains(job, "/") {
 						return p.problem(field, "expected an onboarded project/job producer")
 					}
-					if proj := reviewed[producer]; proj != nil && p.Pipelines[proj.Job[job].Uses].Evaluation != "sprt" {
+					if !p.legacyOperations() && p.Pipelines[p.Onboarding[producer].Jobs[job].Pipeline].Evaluation != "sprt" {
+						return p.problem(field, "%s must be bound to an SPRT evaluation job", step.Evaluation.Producer)
+					}
+					if proj := reviewed[producer]; proj != nil && p.Pipelines[proj.Job[job].Pipeline].Evaluation != "sprt" {
 						return p.problem(field, "%s must be an SPRT evaluation job", step.Evaluation.Producer)
 					}
 				}
@@ -175,9 +199,19 @@ func (p *Platform) checkGates(reviewed map[string]*Project) error {
 }
 
 func (p *Platform) LoadProject(path, repo string) (*Project, error) {
-	proj := new(Project)
-	d, err := readDeclaration(path, "project", proj)
+	d, err := readDeclaration(path, "project")
 	if err != nil {
+		return nil, err
+	}
+	return p.loadProject(d, repo)
+}
+
+func (p *Platform) loadProject(d *declaration, repo string) (*Project, error) {
+	proj := new(Project)
+	if err := d.validate("project"); err != nil {
+		return nil, err
+	}
+	if err := d.decode(proj); err != nil {
 		return nil, err
 	}
 	proj.declaration = d
@@ -203,18 +237,23 @@ func (p *Platform) LoadProject(path, repo string) (*Project, error) {
 			if _, exists := proj.Deployment[name]; kind == "job" && exists {
 				return nil, proj.problem(field, "operation name already used in this project")
 			}
-			if !slices.Contains(entry.Pipelines, op.Uses) {
-				return nil, proj.problem(field+".uses", "onboarding does not grant pipeline %q", op.Uses)
+			if d.legacyOperations() {
+				if !slices.Contains(entry.Pipelines, op.Uses) {
+					return nil, proj.problem(field+".uses", "onboarding does not grant pipeline %q", op.Uses)
+				}
+				op.Pipeline = op.Uses
+				if expected := p.Pipelines[op.Pipeline].operationKind(); expected != kind {
+					return nil, proj.problem(field, "%s requires a %s block", op.Pipeline, expected)
+				}
+			} else {
+				binding, ok := entry.operations(kind)[name]
+				if !ok {
+					return nil, proj.problem(field, "enrollment does not bind this %s name", kind)
+				}
+				op.operationBinding = binding
 			}
-			pipe := p.Pipelines[op.Uses]
-			expected := "job"
-			switch pipe.Workload {
-			case "site-publish", "private-site", "container-service", "databricks-workspace":
-				expected = "deployment"
-			}
-			if expected != kind {
-				return nil, proj.problem(field, "%s requires a %s block", op.Uses, expected)
-			}
+			ops[name] = op
+			pipe := p.Pipelines[op.Pipeline]
 			for _, input := range pipe.Inputs {
 				if _, ok := op.Inputs[input]; !ok {
 					return nil, proj.problem(field+".inputs", "missing required input %q", input)
@@ -284,27 +323,49 @@ func (p *Platform) ResolveSite(proj *Project, name string) (SiteBinding, error) 
 	if !ok {
 		return SiteBinding{}, proj.problem("deployment", "no deployment %q", name)
 	}
-	if workload := p.Pipelines[op.Uses].Workload; workload != "site-publish" {
+	if workload := p.Pipelines[op.Pipeline].Workload; workload != "site-publish" {
 		return SiteBinding{}, proj.problem("deployment."+name, "%q is design-only; Core supports public site-publish only", workload)
 	}
 	alias := p.Onboarding[proj.Name].Site
 	site := p.Sites[alias]
 	owned := slices.Clone(site.Owned)
 	slices.Sort(owned)
-	return SiteBinding{proj.Name, alias, site.URL, op.Inputs["directory"].(string), owned}, nil
+	binding := SiteBinding{Project: proj.Name, Site: alias, URL: site.URL, Directory: op.Inputs["directory"].(string), Owned: owned}
+	if !proj.legacyOperations() {
+		binding.Pipeline = op.Pipeline
+	}
+	return binding, nil
 }
 
 func (p *Platform) Review(paths []string) (map[string]*Project, error) {
 	reviewed := map[string]*Project{}
+	seen := map[string]bool{}
+	var findings []error
 	for _, path := range paths {
-		project, err := p.LoadProject(path, "")
+		d, err := readDeclaration(path, "project")
 		if err != nil {
-			return nil, err
+			findings = append(findings, err)
+			continue
 		}
-		if reviewed[project.Name] != nil {
-			return nil, project.problem("project", "duplicate project in review set")
+		if name, ok := d.data["project"].(string); ok {
+			if seen[name] {
+				findings = append(findings, d.problem("project", "duplicate project %q in review set", name))
+			}
+			seen[name] = true
+		}
+		if !p.legacyOperations() && d.legacyOperations() {
+			findings = append(findings, p.compareLegacyOperations(d))
+			continue
+		}
+		project, err := p.loadProject(d, "")
+		if err != nil {
+			findings = append(findings, err)
+			continue
 		}
 		reviewed[project.Name] = project
+	}
+	if err := errors.Join(findings...); err != nil {
+		return nil, err
 	}
 	return reviewed, p.checkGates(reviewed)
 }

@@ -1,0 +1,23 @@
+{
+  "targets": {
+    "222222222222": {
+      "forecast-api": {
+        "region": "us-east-1",
+        "inspect_role": "arn:aws:iam::222222222222:role/service-host-inspection",
+        "instance_id": "i-00000000000000001"
+      }
+    },
+    "333333333333": {
+      "forecast-api": {
+        "region": "us-east-1",
+        "inspect_role": "arn:aws:iam::333333333333:role/service-host-inspection",
+        "instance_id": "i-00000000000000002"
+      },
+      "forecast-status": {
+        "region": "us-east-1",
+        "inspect_role": "arn:aws:iam::333333333333:role/service-host-inspection",
+        "instance_id": "i-00000000000000003"
+      }
+    }
+  }
+}

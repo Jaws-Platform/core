@@ -49,6 +49,11 @@ func replace(t *testing.T, path, old, new string) {
 
 type fixture struct{ root, platform, project, artifact, inventory, target, plan string }
 
+func namedOperationsFixture(t *testing.T, platform string) bool {
+	t.Helper()
+	return strings.Contains(read(t, platform), `contract_version = "0.7.0"`)
+}
+
 func newFixture(t *testing.T) fixture {
 	t.Helper()
 	r := t.TempDir()
@@ -94,8 +99,9 @@ func TestValidateProjects(t *testing.T) {
 	args := []string{"validate", "--platform", f.platform, "--project"}
 	files, err := filepath.Glob(f.root + "/projects/*.hcl")
 	must(t, err)
-	checkCLI(t, 0, append(args, files...), "forecast: deployment release -> api-release, job train -> model-training", "docs: deployment publish -> public-site", "handbook:", "reports: resource results -> private-bucket")
-	write(t, f.project, "contract_version = \"0.6.0\"\nproject = \"docs\"\n")
+	checkCLI(t, 0, append(args, files...), "forecast: deployment release -> api-release", "job train -> model-training", "docs: deployment publish -> public-site", "handbook:", "reports: resource results -> private-bucket")
+	declaration, _, _ := strings.Cut(read(t, f.project), "deployment ")
+	write(t, f.project, declaration)
 	checkCLI(t, 0, append(args, f.project), "no delegated operations")
 	checkCLI(t, 2, append(args, f.project, f.project), "duplicate project")
 	checkCLI(t, 2, append(args, f.root+"/rejected/retarget.hcl"), "deployment.publish.inputs.site")
@@ -103,7 +109,7 @@ func TestValidateProjects(t *testing.T) {
 
 func TestProjectValidation(t *testing.T) {
 	cases := []struct{ test, project, old, new, want string }{
-		{"wrong version", "docs", "0.6.0", "0.5.0", "contract_version"},
+		{"wrong version", "docs", "contract_version =", "contract_version = \"0.4.0\" #", "contract_version"},
 		{"duplicate attribute", "docs", "contract_version =", "project = \"docs\"\ncontract_version =", "redefined"},
 		{"duplicate block", "docs", "deployment \"publish\" {", "deployment \"publish\" {}\ndeployment \"publish\" {", "duplicate block"},
 		{"undelegated site", "docs", "directory = \"site\"", "directory = \"site\", site = \"other\"", "deployment.publish.inputs.site"},
@@ -113,8 +119,8 @@ func TestProjectValidation(t *testing.T) {
 		{"directory traversal", "docs", "directory = \"site\"", "directory = \"../site\"", "relative file key"},
 		{"unapproved GPU", "forecast", "gpu-small", "unapproved", "outside platform"},
 		{"unapproved output", "forecast", "forecast/models", "unapproved/output", "outside platform"},
-		{"job as deployment", "forecast", "job \"train\"", "deployment \"train\"", "requires a job"},
-		{"deployment as job", "forecast", "deployment \"release\"", "job \"release\"", "requires a deployment"},
+		{"job as deployment", "forecast", "job \"train\"", "deployment \"train\"", "deployment.train"},
+		{"deployment as job", "forecast", "deployment \"release\"", "job \"release\"", "job.release"},
 	}
 	for _, c := range cases {
 		t.Run(c.test, func(t *testing.T) {
@@ -128,7 +134,7 @@ func TestProjectValidation(t *testing.T) {
 
 func TestPlatformValidation(t *testing.T) {
 	cases := []struct{ registry, old, new, want string }{
-		{"onboarding", "[\"staff-site\"]", "[\"public-site\"]", "audience"},
+		{"onboarding", "\"staff-site\"", "\"public-site\"", "audience"},
 		{"onboarding", "\"staff-handbook\"", "\"missing\"", "unknown site"},
 		{"onboarding", "dev = \"development\"", "dev = \"missing\"", "environments.dev: unknown account"},
 		{"accounts", "222222222222", "111111111111", "account ID already registered"},
@@ -182,8 +188,13 @@ func TestInventoryPreview(t *testing.T) {
 	write(t, f.inventory, `{"destination":"other","destination":"product-docs","files":{}}`)
 	checkCLI(t, 2, args, "duplicate field")
 	write(t, f.inventory, original)
-	replace(t, filepath.Dir(f.platform)+"/registries/onboarding.hcl", `["public-site"]`, "[]")
-	checkCLI(t, 2, args, "deployment.publish.uses")
+	registry := filepath.Dir(f.platform) + "/registries/onboarding.hcl"
+	if !namedOperationsFixture(t, f.platform) {
+		replace(t, registry, `["public-site"]`, "[]")
+	} else {
+		replace(t, registry, `publish = { pipeline = "public-site" }`, "")
+	}
+	checkCLI(t, 2, args, "deployment.publish")
 }
 
 func TestRepositoryURLMatching(t *testing.T) {
