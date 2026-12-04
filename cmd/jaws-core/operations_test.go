@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -66,24 +67,26 @@ func TestServiceGrantsAcrossEnrollments(t *testing.T) {
 	write(t, accts, read(t, accts)+"\n"+`account "dev-two" { aws_account_id = "555555555555" }
 account "prod-two" { aws_account_id = "666666666666" }
 `)
-	write(t, enroll, read(t, enroll)+"\n"+`onboarding "second" {
+	original := read(t, enroll)
+	bindSecond := func(pipeline, dev, prod string) {
+		write(t, enroll, original+"\n"+fmt.Sprintf(`onboarding "second" {
   repository = "https://git.example.org/services/second"
-  deployments = { deploy = { pipeline = "api-release", service = "forecast-api" } }
-  environments = { dev = "development", prod = "production" }
+  deployments = { deploy = { pipeline = %q, service = "forecast-api" } }
+  environments = { dev = %q, prod = %q }
   image_sources = ["second-images"]
 }
-`)
+`, pipeline, dev, prod))
+	}
 	args := []string{"validate", "--platform", f.platform, "--project", f.project}
+	bindSecond("api-release", "development", "production")
 	checkCLI(t, 0, args)
-	original := read(t, enroll)
 	// The same service key and pipeline can resolve to different prerequisites
 	// across projects. A common production target must have one complete route.
-	replace(t, enroll, `  environments = { dev = "development", prod = "production" }`, `  environments = { dev = "dev-two", prod = "production" }`)
+	bindSecond("api-release", "dev-two", "production")
 	checkCLI(t, 2, args, `service "forecast-api" in account 333333333333`, "conflicting pipeline or route")
-	replace(t, enroll, `dev = "dev-two", prod = "production"`, `dev = "dev-two", prod = "prod-two"`)
+	bindSecond("api-release", "dev-two", "prod-two")
 	checkCLI(t, 0, args) // disjoint physical accounts
-	write(t, enroll, original)
-	replace(t, enroll, `deploy = { pipeline = "api-release"`, `deploy = { pipeline = "status-release"`)
+	bindSecond("status-release", "development", "production")
 	checkCLI(t, 2, f.local("preview"), "conflicting pipeline or route")
 	if _, err := os.Stat(f.plan); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("wrote a plan despite a conflicting enrollment")
