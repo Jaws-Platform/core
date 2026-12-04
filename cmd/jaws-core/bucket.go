@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,14 +24,17 @@ import (
 // The trusted executor selects this binding, the platform checkout and the
 // authenticated repository URL. Project inputs can supply only the project HCL.
 type bucketOperator struct {
-	StateKMSKey string                             `json:"state_kms_key,omitempty"`
-	StateBucket string                             `json:"state_bucket"`
-	StateRegion string                             `json:"state_region"`
-	Table       string                             `json:"provisioning_table"`
-	TofuArchive string                             `json:"tofu_archive"`
-	ApprovalKey string                             `json:"approval_public_key"`
-	OwnerKey    string                             `json:"owner_public_key"`
-	Targets     map[string]map[string]bucketTarget `json:"targets"`
+	LegacyPlans map[string]string `json:"legacy_plans,omitempty"`
+	// The planner and engine share one snapshot per invoked operation.
+	loadLegacyPlan map[string]func() (bucket.Plan, error)
+	StateKMSKey    string                             `json:"state_kms_key,omitempty"`
+	StateBucket    string                             `json:"state_bucket"`
+	StateRegion    string                             `json:"state_region"`
+	Table          string                             `json:"provisioning_table"`
+	TofuArchive    string                             `json:"tofu_archive"`
+	ApprovalKey    string                             `json:"approval_public_key"`
+	OwnerKey       string                             `json:"owner_public_key"`
+	Targets        map[string]map[string]bucketTarget `json:"targets"`
 }
 
 type bucketTarget struct {
@@ -128,7 +130,7 @@ func runBucket(ctx context.Context, args []string, out, stderr io.Writer, open b
 	case "apply", "release":
 		f.StringVar(&o.signature, "signature", "", "base64 Ed25519 signature file from protected reviewer")
 	case "review-release":
-		f.StringVar(&o.disposition, "disposition", "", "absent or transferred")
+		f.StringVar(&o.disposition, "disposition", "", "absent, transferred or collision")
 		f.StringVar(&o.recipient, "recipient", "", "new owner of a completed transfer")
 	case "preview", "bootstrap":
 	default:
@@ -163,6 +165,7 @@ func runBucket(ctx context.Context, args []string, out, stderr io.Writer, open b
 	if err := record.Read(o.operator, &op); err != nil {
 		return fmt.Errorf("read protected operator binding: %w", err)
 	}
+	op.bindLegacyPlans(o.operator)
 	if err := op.checkDataRoles(); err != nil {
 		return err
 	}
@@ -180,7 +183,7 @@ func runBucket(ctx context.Context, args []string, out, stderr io.Writer, open b
 	}
 	req := bucketRequest{hub, proj, op, o, ledger, engine}
 	if command == "bootstrap" {
-		p, _, err := req.plan(ctx, "")
+		p, _, err := req.plan(ctx, bucket.Plan{})
 		if err != nil {
 			return err
 		}
@@ -226,8 +229,11 @@ func (r bucketRequest) operate(ctx context.Context, command string, out io.Write
 		if err := record.Read(r.o.plan, &reviewed); err != nil {
 			return err
 		}
+		if reviewed.Format != "jaws.private-bucket.v1" || reviewed.Binding.PhysicalName == "" || !noncePattern.MatchString(reviewed.Binding.ID) {
+			return errors.New("invalid reviewed bucket plan; preview again")
+		}
 	}
-	current, exists, err := r.plan(ctx, reviewed.Binding.ID)
+	current, exists, err := r.plan(ctx, reviewed)
 	if err != nil {
 		return err
 	}
@@ -254,7 +260,7 @@ func (r bucketRequest) operate(ctx context.Context, command string, out io.Write
 	return emitJSON(out, result)
 }
 
-func (r bucketRequest) plan(ctx context.Context, reviewedID string) (bucket.Plan, bool, error) {
+func (r bucketRequest) plan(ctx context.Context, reviewed bucket.Plan) (bucket.Plan, bool, error) {
 	project, name := r.project.Name, r.o.name
 	existing, err := r.ledger.Lookup(ctx, project, bucket.Kind, name)
 	if err != nil {
@@ -267,6 +273,16 @@ func (r bucketRequest) plan(ctx context.Context, reviewedID string) (bucket.Plan
 		StateBucket: r.op.StateBucket, StateKMSKey: r.op.StateKMSKey, Table: r.op.Table,
 		Engine: tofuVersion, Provider: providerVersion, Module: moduleDigest,
 		Settings: bucket.Settings{Visibility: "private", Versioning: true, OnRemoval: "retain", Encryption: "AES256"},
+	}
+	if existing != nil && existing.Status == bucket.NameConflict {
+		return p, true, errors.New("recorded S3 name collision; drain writers, review owner release for collision, then preview again")
+	}
+	if existing != nil {
+		location, err := r.op.recordedBackend(existing.Binding, tooling)
+		if err != nil {
+			return p, true, err
+		}
+		p.StateBucket, p.StateRegion, p.StateKMSKey = location.Bucket, location.Region, location.KMSKey
 	}
 	if _, declared := r.project.Resource[name]; !declared {
 		if existing == nil {
@@ -288,7 +304,7 @@ func (r bucketRequest) plan(ctx context.Context, reviewedID string) (bucket.Plan
 	p.Action = "ensure"
 	p.NeedsApproval = grant.ApprovalRequired
 
-	id := reviewedID
+	id := reviewed.Binding.ID
 	if existing != nil {
 		id = existing.Binding.ID
 	} else if id == "" {
@@ -299,16 +315,37 @@ func (r bucketRequest) plan(ctx context.Context, reviewedID string) (bucket.Plan
 	if !noncePattern.MatchString(id) {
 		return p, false, errors.New("invalid reviewed binding ID")
 	}
-	namespace := sha256.Sum256([]byte(strings.Join([]string{tooling, project, bucket.Kind, name, id}, "\x00")))
 	p.Binding = bucket.Binding{
 		ID: id, Project: project, Kind: bucket.Kind, Name: name, Offering: grant.Offering, Environment: grant.Environment,
-		Account: t.Account, Region: t.Region, PhysicalName: fmt.Sprintf("jaws-%x", namespace[:24]),
+		Account: t.Account, Region: t.Region,
 		ProvisionRole: t.ProvisionRole, DataRole: t.DataRole, RecoveryRole: t.RecoveryRole, Prefix: t.Prefix,
 	}
-	if existing != nil && (existing.Binding != p.Binding || existing.Status == bucket.Retained) {
-		return p, true, errors.New("logical name has an existing or retained binding; owner reconciliation required")
+	if existing != nil {
+		// Re-evaluate the grant and target authority above. A change in the
+		// naming convention never changes this generation's identity or access.
+		b := existing.Binding
+		p.Binding.PhysicalName = b.PhysicalName
+		p.Binding.StateBucket, p.Binding.StateRegion = b.StateBucket, b.StateRegion
+		p.Binding.StateKMSKey, p.Binding.StateKey = b.StateKMSKey, b.StateKey
+		if p.Binding != b || existing.Status == bucket.Retained {
+			return p, true, errors.New("logical name has an existing or retained binding; owner reconciliation required")
+		}
+		return p, true, nil
 	}
-	return p, existing != nil, nil
+
+	base := name
+	if grant.NamePrefix != "" {
+		base = grant.NamePrefix + "-" + name
+	}
+	physical, err := bucket.SelectName(ctx, r.engine, p.Binding, base, reviewed.Binding.PhysicalName)
+	if err != nil {
+		return p, false, err
+	}
+	p.Binding.PhysicalName = physical
+	p.Binding.StateBucket, p.Binding.StateRegion = p.StateBucket, p.StateRegion
+	p.Binding.StateKMSKey = p.StateKMSKey
+	p.Binding.StateKey = p.Binding.BackendKey()
+	return p, false, nil
 }
 
 func readSignature(path string) (string, error) {

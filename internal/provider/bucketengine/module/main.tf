@@ -25,6 +25,8 @@ variable "prefix" { type = string }
 provider "aws" {
   region              = var.region
   allowed_account_ids = [var.account]
+  # Reconcile uncertain writes against the reservation before another attempt.
+  max_retries = 1
   assume_role {
     role_arn     = var.provision_role
     session_name = var.session

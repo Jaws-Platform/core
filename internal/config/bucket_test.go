@@ -43,6 +43,39 @@ func TestReleasedBucketDeclarations(t *testing.T) {
 	}
 }
 
+func TestProjectNamePrefixAcrossEnvironments(t *testing.T) {
+	root := t.TempDir()
+	if err := os.CopyFS(root, examples.Files()); err != nil {
+		t.Fatal(err)
+	}
+	platform, err := LoadPlatform(filepath.Join(root, "platform/platform.hcl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for project, prefix := range map[string]string{"reports": "", "cost-reports": "finance"} {
+		path := filepath.Join(root, "projects", project+".hcl")
+		source, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for env, account := range map[string]string{"dev": "222222222222", "prod": "333333333333"} {
+			t.Run(project+"/"+env, func(t *testing.T) {
+				if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(source), `"prod"`, `"`+env+`"`)), 0600); err != nil {
+					t.Fatal(err)
+				}
+				proj, err := platform.LoadProject(path, platform.Onboarding[project].Repository)
+				if err != nil {
+					t.Fatal(err)
+				}
+				g, err := platform.ResolveBucket(proj, "results")
+				if err != nil || g.NamePrefix != prefix || g.AccountID != account || g.Name != "results" {
+					t.Fatalf("unexpected grant %+v, error %v", g, err)
+				}
+			})
+		}
+	}
+}
+
 func TestBucketPolicyRevisionAndOfferingGrant(t *testing.T) {
 	root := t.TempDir()
 	if err := os.CopyFS(root, examples.Files()); err != nil {

@@ -33,8 +33,23 @@ type simulatedBucket struct {
 type simulatedBucketEngine struct {
 	mu                  sync.Mutex
 	buckets             map[string]*simulatedBucket
+	probeErrors         map[string]error
+	probes              []string
+	newPreflightError   error
+	createError         error
 	interrupt           bool
 	ensures, preflights int
+}
+
+func (s *simulatedBucketEngine) NameTaken(_ context.Context, b bucket.Binding) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.probes = append(s.probes, b.PhysicalName)
+	return s.buckets[b.PhysicalName] != nil, s.probeErrors[b.PhysicalName]
+}
+
+func (s *simulatedBucketEngine) PreflightNew(context.Context, bucket.Binding) error {
+	return s.newPreflightError
 }
 
 func (s *simulatedBucketEngine) Preflight(context.Context, bucket.Binding) error {
@@ -48,6 +63,9 @@ func (s *simulatedBucketEngine) Ensure(_ context.Context, b bucket.Binding, read
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensures++
+	if s.createError != nil {
+		return s.createError
+	}
 	state := s.buckets[b.PhysicalName]
 	if state == nil {
 		if ready {
@@ -64,6 +82,13 @@ func (s *simulatedBucketEngine) Ensure(_ context.Context, b bucket.Binding, read
 		return errors.New("ownership ambiguous; owner reconciliation required")
 	}
 	state.ready = true
+	return nil
+}
+
+func (s *simulatedBucketEngine) VerifyConflict(_ context.Context, b bucket.Binding) error {
+	if state := s.buckets[b.PhysicalName]; state != nil && state.binding.ID == b.ID {
+		return errors.New("managed bucket exists")
+	}
 	return nil
 }
 

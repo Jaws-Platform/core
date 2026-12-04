@@ -29,6 +29,7 @@ type Platform struct {
 
 type onboarding struct {
 	Repository, Site string
+	NamePrefix       string `json:"name_prefix"`
 	Pipelines        []string
 	Environments     map[string]string
 	ImageSources     []string                 `json:"image_sources"`

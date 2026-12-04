@@ -57,11 +57,34 @@ func prove(ctx context.Context, c clients, i Intent, tracked bool) error {
 		return err
 	}
 	if liveTag != "" && liveTag != i.BindingID {
+		if !tracked && competingCreate(ctx, c, i, liveTag) {
+			return ErrNameTaken
+		}
 		return errors.New("conflicting bucket ownership tag; reconcile reservation")
 	}
-	if tracked && liveTag == i.BindingID {
+	if liveTag != i.BindingID {
+		return errors.New("live bucket lacks the protected reservation tag; hold for owner reconciliation")
+	}
+	if tracked {
 		return nil
 	}
+	if i.Region == "us-east-1" {
+		return errors.New("us-east-1 requires recorded bucket state and a matching ownership tag; hold for owner reconciliation")
+	}
+	return proveCreate(ctx, c, i)
+}
+
+// The other reservation's live protected tag and latest CloudTrail create must
+// independently identify the same session of the trusted provisioning role.
+func competingCreate(ctx context.Context, c clients, i Intent, otherID string) bool {
+	if !bindingID.MatchString(otherID) || otherID == i.BindingID || i.Region == "us-east-1" {
+		return false
+	}
+	i.BindingID = otherID
+	return proveCreate(ctx, c, i) == nil
+}
+
+func proveCreate(ctx context.Context, c clients, i Intent) error {
 	// A live name or a tag alone cannot authorize import. Require the most
 	// recent successful create/delete event to be our unique role session.
 	p := cloudtrail.NewLookupEventsPaginator(cloudtrail.NewFromConfig(c.target), &cloudtrail.LookupEventsInput{LookupAttributes: []trailtypes.LookupAttribute{{AttributeKey: trailtypes.LookupAttributeKeyResourceName, AttributeValue: &i.PhysicalName}}})

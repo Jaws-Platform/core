@@ -65,7 +65,7 @@ func decode(row item, project, kind string) (*bucket.Record, error) {
 	b := r.Binding
 	r.Status = field(row, "phase")
 	if b.Project != project || b.Kind != kind || b.Name == "" || b.ID == "" || b.Account == "" || b.PhysicalName == "" || field(row, "pk") != project+"/"+kind ||
-		field(row, "sk") != "binding/"+b.Name || (r.Status != bucket.InFlight && r.Status != bucket.Ready && r.Status != bucket.Retained) {
+		field(row, "sk") != "binding/"+b.Name || (r.Status != bucket.InFlight && r.Status != bucket.Ready && r.Status != bucket.Retained && r.Status != bucket.NameConflict) {
 		return nil, fmt.Errorf("ownership record requires reconciliation")
 	}
 	return &r, nil
@@ -196,7 +196,7 @@ func (s *Store) Reserve(ctx context.Context, b bucket.Binding, limit int) (*buck
 }
 
 func (s *Store) Transition(ctx context.Context, b bucket.Binding, from, to string) error {
-	if !(to == bucket.Ready && (from == bucket.InFlight || from == bucket.Ready) || from == bucket.Ready && to == bucket.Retained) {
+	if !(to == bucket.Ready && (from == bucket.InFlight || from == bucket.Ready) || from == bucket.Ready && to == bucket.Retained || from == bucket.InFlight && to == bucket.NameConflict) {
 		return fmt.Errorf("invalid ownership transition %q to %q", from, to)
 	}
 	data, err := json.Marshal(b)
@@ -216,7 +216,7 @@ func (s *Store) Transition(ctx context.Context, b bucket.Binding, from, to strin
 // Matching the full binding (including its unique ID) prevents a stale release
 // from freeing a slot reallocated under the same name.
 func (s *Store) Release(ctx context.Context, b bucket.Binding, from string) error {
-	if from != bucket.Retained && from != bucket.InFlight && from != bucket.Ready {
+	if from != bucket.Retained && from != bucket.InFlight && from != bucket.Ready && from != bucket.NameConflict {
 		return fmt.Errorf("unknown binding status for owner reconciliation")
 	}
 	data, err := json.Marshal(b)
