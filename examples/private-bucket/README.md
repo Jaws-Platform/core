@@ -14,7 +14,7 @@ Use separately authorized owner credentials to prepare the tooling and target ac
 | Project access | Assign a distinct data identity to each project's trust boundary. Keep it out of provisioning, state, quota and approval roles. Bind the object prefix with its trailing `/`. Bootstrap IAM must keep workload identities from writing an unconfigured bucket during creation. |
 | Customer recovery | Independently authorize the owner to inspect and restore the S3 backend, its locks and version history, recover the provisioning table and any encryption keys, and retrieve target object versions. For cross-account recovery, also grant the recovery role the corresponding identity-policy permissions. Verify access from an independent session. |
 
-Copy `operator.json` to the private operator workspace and substitute the owner's settings. Install the official OpenTofu release ZIP for the executor OS and architecture at `tofu_archive`. Core verifies the ZIP's SHA-256 and extracts the executable privately. Core embeds the JAWS bucket module and its provider lock file. OpenTofu fetches the locked provider during initialization. The tooling account owns both stores. [Engine and module pins](../../internal/provider/bucketengine/pins.go) · [Provider lock](../../internal/provider/bucketengine/module/.terraform.lock.hcl)
+Copy `operator.json` to the private operator workspace and substitute the owner's settings. Install the official OpenTofu release ZIP for the executor OS and architecture at `tofu_archive`. Core verifies the ZIP's SHA-256 and extracts the executable privately. Core embeds the calling root and provider lock file. By default it also uses the embedded v0.6.0 bucket resources. A qualified binding can select the pinned private-bucket registry module. OpenTofu fetches the locked provider during initialization. The tooling account owns both stores. [Engine and module pins](../../internal/provider/bucketengine/pins.go) · [Provider lock](../../internal/provider/bucketengine/module/.terraform.lock.hcl)
 
 For approval and owner release, configure separate Ed25519 public keys as base64 encodings of the raw 32 bytes. Keep signing keys in the corresponding protected reviewer and owner paths. Use the following Bash commands with `contract_examples` prepared as in the Core README and `work` pointing to the private operator workspace.
 
@@ -27,6 +27,16 @@ args=(--platform "$contract_examples/platform/platform.hcl" --project "$contract
 ```
 
 Bootstrap checks the table, protected bucket and assumed target account. Check IAM write and recovery permissions separately as the owner before opening admission. Keep provisioning writes paused while restoring either store and until each recorded binding, state version, occupied slot and actual target bucket agree.
+
+## Select a qualified module
+
+Core supports the exact release `registry.opentofu.org/jaws-platform/private-bucket/aws` version `0.1.0`. Its source commit is `6a0cea71390a78f634f25cd407538621d25de87f`. Its reviewed contents have SHA-256 `d4cbcb75403ee9b8810fdad0eedea95b622478808f05b9c7fc1d369a0c5fecd4`. [Registry module](https://search.opentofu.org/module/jaws-platform/private-bucket/aws/latest) · [Tagged source](https://github.com/Jaws-Platform/terraform-aws-private-bucket/tree/v0.1.0)
+
+For an existing binding, rehearse the six state moves on a restorable, isolated copy under the customer's authority and keep the qualification receipt privately. Verify both the copy's state and lock location before opening it. Record the reviewed plan showing all six previous addresses and child addresses, zero resource writes, the original bucket, roles, binding, backend identity, a version read by the independent recovery role and a clean second plan. Keep the original Core binary and operator binding available during qualification.
+
+After qualification, add a `qualified_modules` entry to the protected operator JSON keyed by that exact binding ID and valued with the reviewed module digest. Keep that entry with the binding's backup. Core includes the source, version, commit and digest in the next preview. Review that operation and obtain the approval required for its target before applying. A complete v0.6.0 root state moves into `module.private_bucket` with six no-op actions. Partial legacy state requires reconciliation on the previous pin. A previously migrated child state also requires its qualified pin.
+
+For new allocations in a qualified project and environment, set `new_bucket_module_sha256` on that operator target to the same digest. Core records this selection when reserving a new binding. Changing the target default leaves every existing generation on its previously selected path. Omit both settings to use the embedded v0.6.0 path. Installations running earlier Core releases keep their released binary until their owner authorizes an upgrade.
 
 ## Review and apply
 

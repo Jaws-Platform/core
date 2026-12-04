@@ -39,6 +39,7 @@ type Binding struct {
 	StateRegion   string `json:"state_region,omitempty"`
 	StateKMSKey   string `json:"state_kms_key,omitempty"`
 	StateKey      string `json:"state_key,omitempty"`
+	InitialModule string `json:"initial_module_sha256,omitempty"`
 }
 
 // BackendKey resolves the original v0.5 layout for bindings recorded before
@@ -99,6 +100,9 @@ type Plan struct {
 	Engine         string   `json:"opentofu_version"`
 	Provider       string   `json:"aws_provider_version"`
 	Module         string   `json:"module_sha256"`
+	ModuleSource   string   `json:"module_source,omitempty"`
+	ModuleVersion  string   `json:"module_version,omitempty"`
+	ModuleCommit   string   `json:"module_commit,omitempty"`
 }
 
 func (p Plan) Digest() string {

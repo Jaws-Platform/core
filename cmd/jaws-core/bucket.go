@@ -24,7 +24,8 @@ import (
 // The trusted executor selects this binding, the platform checkout and the
 // authenticated repository URL. Project inputs can supply only the project HCL.
 type bucketOperator struct {
-	LegacyPlans map[string]string `json:"legacy_plans,omitempty"`
+	QualifiedModules map[string]string `json:"qualified_modules,omitempty"`
+	LegacyPlans      map[string]string `json:"legacy_plans,omitempty"`
 	// The planner and engine share one snapshot per invoked operation.
 	loadLegacyPlan map[string]func() (bucket.Plan, error)
 	StateKMSKey    string                             `json:"state_kms_key,omitempty"`
@@ -38,12 +39,13 @@ type bucketOperator struct {
 }
 
 type bucketTarget struct {
-	Account       string `json:"account"`
-	Region        string `json:"region"`
-	ProvisionRole string `json:"provision_role"`
-	DataRole      string `json:"data_role"`
-	RecoveryRole  string `json:"recovery_role"`
-	Prefix        string `json:"prefix"`
+	NewBucketModule string `json:"new_bucket_module_sha256,omitempty"`
+	Account         string `json:"account"`
+	Region          string `json:"region"`
+	ProvisionRole   string `json:"provision_role"`
+	DataRole        string `json:"data_role"`
+	RecoveryRole    string `json:"recovery_role"`
+	Prefix          string `json:"prefix"`
 }
 
 var (
@@ -278,6 +280,9 @@ func (r bucketRequest) plan(ctx context.Context, reviewed bucket.Plan) (bucket.P
 		return p, true, errors.New("recorded S3 name collision; drain writers, review owner release for collision, then preview again")
 	}
 	if existing != nil {
+		if err := r.op.setModulePin(&p, existing.Binding); err != nil {
+			return p, true, err
+		}
 		location, err := r.op.recordedBackend(existing.Binding, tooling)
 		if err != nil {
 			return p, true, err
@@ -324,6 +329,7 @@ func (r bucketRequest) plan(ctx context.Context, reviewed bucket.Plan) (bucket.P
 		// Re-evaluate the grant and target authority above. A change in the
 		// naming convention never changes this generation's identity or access.
 		b := existing.Binding
+		p.Binding.InitialModule = b.InitialModule
 		p.Binding.PhysicalName = b.PhysicalName
 		p.Binding.StateBucket, p.Binding.StateRegion = b.StateBucket, b.StateRegion
 		p.Binding.StateKMSKey, p.Binding.StateKey = b.StateKMSKey, b.StateKey
@@ -333,6 +339,13 @@ func (r bucketRequest) plan(ctx context.Context, reviewed bucket.Plan) (bucket.P
 		return p, true, nil
 	}
 
+	if _, qualified := r.op.QualifiedModules[id]; qualified {
+		return p, false, errors.New("qualified module selection refers to a generation missing from the provisioning ledger")
+	}
+	p.Binding.InitialModule = t.NewBucketModule
+	if err := r.op.setModulePin(&p, p.Binding); err != nil {
+		return p, false, err
+	}
 	base := name
 	if grant.NamePrefix != "" {
 		base = grant.NamePrefix + "-" + name

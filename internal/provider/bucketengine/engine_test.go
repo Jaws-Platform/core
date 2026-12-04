@@ -64,7 +64,7 @@ func TestPlanRejectsReplacementAndUnexpectedCreate(t *testing.T) {
 			changes = append(changes, map[string]any{"address": addr, "change": map[string]any{"actions": actions}})
 		}
 		b, _ := json.Marshal(map[string]any{"format_version": "1.2", "resource_changes": changes})
-		if (checkPlan(b, tc.present) == nil) != tc.ok {
+		if (rootLayout.checkPlan(b, tc.present, false) == nil) != tc.ok {
 			t.Errorf("%v, present %t", tc.actions, tc.present)
 		}
 	}
@@ -79,9 +79,9 @@ func TestStateBoundToPhysicalIdentity(t *testing.T) {
 		{i.PhysicalName, i.PhysicalName, i.BindingID, true}, {"other", "other", i.BindingID, false}, {i.PhysicalName, i.PhysicalName, "foreign", false},
 	} {
 		b := fmt.Sprintf(`{"format_version":"1.0","values":{"root_module":{"resources":[{"address":"aws_s3_bucket.private","values":{"bucket":%q,"id":%q,"tags":{"JAWSBinding":%q}}}]}}}`, tc.bucket, tc.id, tc.tag)
-		tracked, err := checkState([]byte(b), i)
-		if (err == nil && tracked) != tc.conforms {
-			t.Errorf("%+v: tracked=%t, %v", tc, tracked, err)
+		state, err := rootLayout.checkState([]byte(b), i)
+		if (err == nil && state.tracked) != tc.conforms {
+			t.Errorf("%+v: tracked=%t, %v", tc, state.tracked, err)
 		}
 	}
 }
@@ -155,9 +155,26 @@ func TestProofBeforeImport(t *testing.T) {
 				b, _ := json.Marshal(map[string]any{"Events": events})
 				return response(200, string(b)), nil
 			})
-			err := prove(context.Background(), clients{target: cfg, bucket: s3.NewFromConfig(cfg)}, i, tc.tracked)
-			if (err == nil) != tc.success || errors.Is(err, ErrNameTaken) != (tc.event == "competitor") {
-				t.Fatalf("success=%t; got %v", tc.success, err)
+			c := clients{target: cfg, bucket: s3.NewFromConfig(cfg)}
+			for _, l := range []layout{rootLayout, childLayout} {
+				dir := t.TempDir()
+				r := run{dir: dir, env: []string{"HOME=" + dir}}
+				if err := os.WriteFile(filepath.Join(dir, "tofu"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > imported\n"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				err := l.resume(t.Context(), r, c, i, tc.tracked)
+				if (err == nil) != tc.success || errors.Is(err, ErrNameTaken) != (tc.event == "competitor") {
+					t.Fatalf("success=%t; got %v", tc.success, err)
+				}
+				data, err := os.ReadFile(filepath.Join(dir, "imported"))
+				if tc.success && !tc.tracked {
+					want := "import\n-input=false\n-no-color\n-lock-timeout=60s\n" + l.address(addresses[0]) + "\n" + i.PhysicalName + "\n"
+					if err != nil || string(data) != want {
+						t.Fatalf("wrong import: %q %v", data, err)
+					}
+				} else if !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("unexpected recovery import")
+				}
 			}
 		})
 	}
