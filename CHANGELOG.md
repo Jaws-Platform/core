@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.0](https://github.com/Jaws-Platform/core/compare/v0.6.0...v0.7.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **contract:** bind governed operations and prepare release tooling ([#22](https://github.com/Jaws-Platform/core/issues/22))
+
+### Features
+
+* **contract:** bind governed operations and prepare release tooling ([#22](https://github.com/Jaws-Platform/core/issues/22)) ([f76e6d3](https://github.com/Jaws-Platform/core/commit/f76e6d31837ae537cfccd5d712808d697076d7ae))
+
 ## [0.6.0](https://github.com/Jaws-Platform/core/compare/v0.5.0...v0.6.0) (2026-12-04)
 
 
