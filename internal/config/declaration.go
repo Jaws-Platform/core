@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Jaws-Platform/core/third_party"
+	"github.com/Jaws-Platform/contract"
 	"github.com/dlclark/regexp2"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -244,7 +244,7 @@ func readDeclaration(path, typ string, out any) (*declaration, error) {
 		}
 	}
 	name := typ + ".schema.json"
-	file, err := contractdata.Schemas.Open("contract/schema/" + name)
+	file, err := contract.Schemas().Open(name)
 	if err != nil {
 		return nil, err
 	}

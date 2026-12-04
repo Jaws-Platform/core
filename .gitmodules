@@ -1,3 +1,0 @@
-[submodule "vendor/contract"]
-	path = third_party/contract
-	url = https://github.com/Jaws-Platform/contract.git

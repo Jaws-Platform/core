@@ -91,7 +91,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) fixture {
 	return fixture{
-		req:    Request{Repository: "example/docs", Deployment: "publish", Binding: config.SiteBinding{Site: "docs", Owned: []string{"index.html", "z.css", "old", "stable"}}},
+		req:    Request{Repository: "https://github.com/example-org/product-docs", Deployment: "publish", Binding: config.SiteBinding{Site: "docs", Owned: []string{"index.html", "z.css", "old", "stable"}}},
 		dest:   S3Destination{Bucket: "test", Prefix: "site/", Region: "us-east-1", Owner: "123456789012", DistributionID: "D1"},
 		build:  memoryBuild{"index.html": "new page", "z.css": "new bytes", "stable": "stable"},
 		remote: &memoryS3{snapshot: S3Snapshot{Owned: map[string]ObjectVersion{"index.html": version("prior page", "old1"), "old": version("old", "old2"), "stable": version("stable", "old3")}, Other: []string{"notes"}}},

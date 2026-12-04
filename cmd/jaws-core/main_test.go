@@ -12,11 +12,12 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/Jaws-Platform/contract/examples"
 	"github.com/Jaws-Platform/core/internal/provider/local"
 	"github.com/Jaws-Platform/core/internal/workload/site"
 )
 
-const examples = "../../third_party/contract/examples"
+const docsRepository = "https://github.com/example-org/product-docs"
 
 func must(t *testing.T, err error) {
 	t.Helper()
@@ -52,8 +53,8 @@ func newFixture(t *testing.T) fixture {
 	t.Helper()
 	r := t.TempDir()
 	f := fixture{r, r + "/platform/platform.hcl", r + "/project.hcl", r + "/artifact", r + "/inventory.json", r + "/served", r + "/plan.json"}
-	must(t, os.CopyFS(r+"/platform", os.DirFS(examples+"/platform")))
-	write(t, f.project, read(t, examples+"/projects/docs.hcl"))
+	must(t, os.CopyFS(r, examples.Files()))
+	write(t, f.project, read(t, r+"/projects/docs.hcl"))
 	must(t, os.CopyFS(f.artifact, os.DirFS("../../examples/docs-site/artifact")))
 	write(t, f.inventory, read(t, "../../examples/docs-site/inventory.json"))
 	must(t, os.Mkdir(f.target, 0755))
@@ -63,7 +64,7 @@ func newFixture(t *testing.T) fixture {
 }
 
 func (f fixture) args(command string, extra ...string) []string {
-	args := []string{command, "--platform", f.platform, "--project", f.project, "--repository", "example-org/product-docs", "--deployment", "publish", "--artifact", f.artifact}
+	args := []string{command, "--platform", f.platform, "--project", f.project, "--repository", docsRepository, "--deployment", "publish", "--artifact", f.artifact}
 	return append(args, extra...)
 }
 
@@ -91,18 +92,18 @@ func checkCLI(t *testing.T, code int, args []string, want ...string) string {
 func TestValidateProjects(t *testing.T) {
 	f := newFixture(t)
 	args := []string{"validate", "--platform", f.platform, "--project"}
-	files, err := filepath.Glob(examples + "/projects/*.hcl")
+	files, err := filepath.Glob(f.root + "/projects/*.hcl")
 	must(t, err)
 	checkCLI(t, 0, append(args, files...), "forecast: deployment release -> api-release, job train -> model-training", "docs: deployment publish -> public-site", "handbook:")
-	write(t, f.project, "contract_version = \"0.3.0\"\nproject = \"docs\"\n")
+	write(t, f.project, "contract_version = \"0.4.0\"\nproject = \"docs\"\n")
 	checkCLI(t, 0, append(args, f.project), "no delegated operations")
 	checkCLI(t, 2, append(args, f.project, f.project), "duplicate project")
-	checkCLI(t, 2, append(args, examples+"/rejected/retarget.hcl"), "deployment.publish.inputs.site")
+	checkCLI(t, 2, append(args, f.root+"/rejected/retarget.hcl"), "deployment.publish.inputs.site")
 }
 
 func TestProjectValidation(t *testing.T) {
 	cases := []struct{ test, project, old, new, want string }{
-		{"wrong version", "docs", "0.3.0", "0.2.0", "contract_version"},
+		{"wrong version", "docs", "0.4.0", "0.3.0", "contract_version"},
 		{"duplicate attribute", "docs", "contract_version =", "project = \"docs\"\ncontract_version =", "redefined"},
 		{"duplicate block", "docs", "deployment \"publish\" {", "deployment \"publish\" {}\ndeployment \"publish\" {", "duplicate block"},
 		{"undelegated site", "docs", "directory = \"site\"", "directory = \"site\", site = \"other\"", "deployment.publish.inputs.site"},
@@ -118,7 +119,7 @@ func TestProjectValidation(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.test, func(t *testing.T) {
 			f := newFixture(t)
-			write(t, f.project, read(t, examples+"/projects/"+c.project+".hcl"))
+			write(t, f.project, read(t, f.root+"/projects/"+c.project+".hcl"))
 			replace(t, f.project, c.old, c.new)
 			checkCLI(t, 2, []string{"validate", "--platform", f.platform, "--project", f.project}, c.want)
 		})
@@ -128,7 +129,7 @@ func TestProjectValidation(t *testing.T) {
 func TestPlatformValidation(t *testing.T) {
 	cases := []struct{ registry, old, new, want string }{
 		{"onboarding", "[\"staff-site\"]", "[\"public-site\"]", "audience"},
-		{"onboarding", "site         = \"staff-handbook\"", "site         = \"missing\"", "unknown site"},
+		{"onboarding", "\"staff-handbook\"", "\"missing\"", "unknown site"},
 		{"onboarding", "dev = \"development\"", "dev = \"missing\"", "environments.dev: unknown account"},
 		{"accounts", "222222222222", "111111111111", "account ID already registered"},
 		{"sites", "site \"staff-handbook\"", "site \"product-docs\"", "duplicate block label"},
@@ -170,9 +171,6 @@ func TestInventoryPreview(t *testing.T) {
 	if checkCLI(t, 0, args) != out || read(t, f.inventory) != original {
 		t.Fatal("preview changed inputs or output")
 	}
-	args[slices.Index(args, "--repository")+1] = "other/project"
-	checkCLI(t, 2, args, "repository")
-	args = f.args("preview", "--inventory", f.inventory)
 	write(t, f.inventory, `{"destination":"another-site","files":{}}`)
 	checkCLI(t, 2, args, "destination")
 	write(t, f.inventory, `{"destination":"product-docs","files":{"index.html":"unknown"}}`)
@@ -184,11 +182,31 @@ func TestInventoryPreview(t *testing.T) {
 	checkCLI(t, 2, args, "deployment.publish.uses")
 }
 
+func TestRepositoryURLMatching(t *testing.T) {
+	f := newFixture(t)
+	registry := filepath.Join(filepath.Dir(f.platform), "registries", "onboarding.hcl")
+	const enrolled = "https://git.example.com/engineering/platform/docs"
+	replace(t, registry, docsRepository, enrolled)
+	args := f.args("preview", "--inventory", f.inventory)
+	i := slices.Index(args, "--repository") + 1
+	args[i] = enrolled
+	checkCLI(t, 0, args, "product-docs")
+	for _, other := range []string{
+		"https://gitlab.com/engineering/platform/docs",
+		"https://git.example.com/engineering/Platform/docs",
+		"engineering/platform/docs",
+		"example-org/product-docs",
+	} {
+		args[i] = other
+		checkCLI(t, 2, args, "repository URL must match", enrolled)
+	}
+}
+
 func TestPrivateSitePreview(t *testing.T) {
 	f := newFixture(t)
-	f.project = examples + "/projects/handbook.hcl"
+	f.project = f.root + "/projects/handbook.hcl"
 	args := f.args("preview", "--inventory", f.inventory)
-	args[slices.Index(args, "--repository")+1] = "example-org/staff-handbook"
+	args[slices.Index(args, "--repository")+1] = "https://gitlab.com/example-org/staff-handbook"
 	checkCLI(t, 2, args, "design-only")
 }
 
@@ -282,7 +300,12 @@ func (t killAfterPut) Put(key, previous, digest string, source io.Reader) error 
 	if err := t.Target.Put(key, previous, digest, source); err != nil {
 		return err
 	}
-	return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+		return err
+	}
+	// Delivery can follow the syscall's return. Keep the child at this write
+	// boundary until the kernel terminates it.
+	select {}
 }
 
 func TestKilledPublisher(t *testing.T) {

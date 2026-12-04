@@ -1,4 +1,4 @@
-# After initializing the pinned contract and running npm ci, run pre-commit install.
+# Run npm ci and go mod download before pre-commit install.
 default_install_hook_types: [pre-commit, commit-msg]
 repos:
   - repo: local
@@ -13,7 +13,7 @@ repos:
         name: go vet (all Core packages)
         entry: go vet ./...
         language: system
-        files: '(^go\.(mod|sum)$|\.go$|^third_party/contract$)'
+        files: '(^go\.(mod|sum)$|\.go$)'
         types: []
         pass_filenames: false
         stages: [pre-commit]
