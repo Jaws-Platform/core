@@ -31,11 +31,11 @@ data "aws_security_group" "selected" {
 }
 
 locals {
-  partition      = data.aws_partition.current.partition
-  ecr_components = split("/", split("@", var.beacon_image)[0])
-  ecr_registry   = split(".", local.ecr_components[0])
-  ecr_repository = join("/", slice(local.ecr_components, 1, length(local.ecr_components)))
-  repository_arn = "arn:${local.partition}:ecr:${local.ecr_registry[3]}:${local.ecr_registry[0]}:repository/${local.ecr_repository}"
+  partition = data.aws_partition.current.partition
+  beacon_private_ecr = try(regex(
+    "^(?P<account>[0-9]{12})\\.dkr\\.ecr\\.(?P<region>[a-z0-9-]+)\\.amazonaws\\.com/(?P<repository>.+)$",
+    split("@", var.beacon_image)[0],
+  ), null)
 
   # Build the allowlist from exact installed names. Beacon gets neither wildcard
   # invocation nor permission to modify functions, roles or release evidence.
@@ -106,9 +106,16 @@ resource "aws_iam_role" "task_execution" {
   assume_role_policy = local.task_trust
 }
 
+moved {
+  from = aws_iam_role_policy.image_pull
+  to   = aws_iam_role_policy.image_pull[0]
+}
+
 resource "aws_iam_role_policy" "image_pull" {
-  role = aws_iam_role.task_execution.id
-  name = "image-pull"
+  # Fargate pulls the public image anonymously.
+  count = local.beacon_private_ecr == null ? 0 : 1
+  role  = aws_iam_role.task_execution.id
+  name  = "image-pull"
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -116,7 +123,7 @@ resource "aws_iam_role_policy" "image_pull" {
       {
         Effect   = "Allow"
         Action   = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
-        Resource = local.repository_arn
+        Resource = "arn:${local.partition}:ecr:${local.beacon_private_ecr.region}:${local.beacon_private_ecr.account}:repository/${local.beacon_private_ecr.repository}"
       }
     ]
   })

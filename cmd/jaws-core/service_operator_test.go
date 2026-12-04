@@ -25,6 +25,12 @@ func TestPrepareEnrolledWorkersFromCLI(t *testing.T) {
 		return
 	}
 	checkCLI(t, 0, args, "1 project worker(s)")
+	var operator, prepared map[string]any
+	must(t, record.Read(settings, &operator))
+	must(t, record.Read(filepath.Join(dir, "tooling.auto.tfvars.json"), &prepared))
+	if prepared["beacon_image"] != operator["beacon_image"] || prepared["worker_image"] != operator["worker_image"] {
+		t.Fatal("preparation changed an operator-pinned image reference")
+	}
 	original := read(t, filepath.Join(dir, "enrollment-review.json"))
 	for _, required := range []string{"forecast-api", "forecast-status", "project.acceptance_test", "release-owner"} {
 		if !strings.Contains(original, required) {
@@ -38,16 +44,29 @@ func TestPrepareEnrolledWorkersFromCLI(t *testing.T) {
 }
 
 func TestReleaseToolingOperatorSettings(t *testing.T) {
+	const privateBeacon = "123456789012.dkr.ecr.us-west-2.amazonaws.com/platform/beacon@sha256:DIGEST"
+	const publicBeacon = "public.ecr.aws/example-vendor/platform/beacon@sha256:DIGEST"
+	const privateWorker = "123456789012.dkr.ecr.us-east-1.amazonaws.com/platform/worker@sha256:DIGEST"
 	const base = `{
 		"region":"us-east-1","subnet_ids":["subnet-01234567"],"security_group_ids":["sg-01234567"],
 		"cluster_name":"shared","service_name":"scheduler","table_name":"releases",
 		"task_execution_role_name":"pull-images","beacon_role_name":"coordinate",
-		"beacon_image":"123456789012.dkr.ecr.us-west-2.amazonaws.com/platform/beacon@sha256:DIGEST",
-		"worker_image":"123456789012.dkr.ecr.us-east-1.amazonaws.com/platform/worker@sha256:DIGEST",
+		"beacon_image":"` + privateBeacon + `",
+		"worker_image":"` + privateWorker + `",
 		"projects":{"one":{"function_name":"worker-one","role_name":"operate-one"},"two":{"function_name":"worker-two","role_name":"operate-two"}}
 	}`
 	cases := []struct{ name, original, changed, problem string }{
 		{"cross-account images and cross-region Beacon", "", "", ""},
+		{"public Beacon with a nested repository", privateBeacon, publicBeacon, ""},
+		{"public Beacon at the ECS URI limit", privateBeacon, "public.ecr.aws/" + strings.Repeat("a", 50) + "/" + strings.Repeat("b", 189) + "@sha256:DIGEST", ""},
+		{"public Beacon tag", privateBeacon, "public.ecr.aws/example-vendor/beacon:v0.1.0", "beacon_image"},
+		{"public Beacon with short digest", privateBeacon, "public.ecr.aws/example-vendor/beacon@sha256:1234", "beacon_image"},
+		{"public Beacon with no alias", privateBeacon, "public.ecr.aws/beacon@sha256:DIGEST", "beacon_image"},
+		{"public Beacon with a long alias", privateBeacon, "public.ecr.aws/" + strings.Repeat("a", 51) + "/beacon@sha256:DIGEST", "beacon_image"},
+		{"public Beacon with a long repository", privateBeacon, "public.ecr.aws/ab/" + strings.Repeat("b", 206) + "@sha256:DIGEST", "beacon_image"},
+		{"public Beacon beyond the ECS URI limit", privateBeacon, "public.ecr.aws/" + strings.Repeat("a", 50) + "/" + strings.Repeat("b", 190) + "@sha256:DIGEST", "beacon_image"},
+		{"non-ECR Beacon registry", privateBeacon, "ghcr.io/example-vendor/beacon@sha256:DIGEST", "beacon_image"},
+		{"public worker image", privateWorker, publicBeacon, "worker_image"},
 		{"case mismatch", `"region":`, `"Region":`, "invalid tooling operator"},
 		{"operator account override", `"projects":`, `"tooling_account":"123456789012","projects":`, "invalid tooling operator"},
 		{"tag", `worker@sha256:DIGEST`, `worker:latest`, "invalid tooling operator"},

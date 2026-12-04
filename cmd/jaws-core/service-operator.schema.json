@@ -18,8 +18,11 @@
     "table_name": {"type": "string", "pattern": "^[a-zA-Z0-9_.-]{3,255}$"},
     "task_execution_role_name": {"$ref": "#/$defs/role_name"},
     "beacon_role_name": {"$ref": "#/$defs/role_name"},
-    "beacon_image": {"$ref": "#/$defs/image"},
-    "worker_image": {"$ref": "#/$defs/image"},
+    "beacon_image": {"anyOf": [
+      {"$ref": "#/$defs/public_ecr_image"},
+      {"$ref": "#/$defs/private_ecr_image"}
+    ]},
+    "worker_image": {"$ref": "#/$defs/private_ecr_image"},
     "projects": {
       "type": "object",
       "additionalProperties": {
@@ -34,6 +37,14 @@
   "$defs": {
     "ecs_name": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,255}$"},
     "role_name": {"type": "string", "pattern": "^[a-zA-Z0-9_+=,.@-]{1,64}$"},
-    "image": {"type": "string", "pattern": "^[0-9]{12}\\.dkr\\.ecr\\.(us|eu|ap|sa|ca|me|af|il|mx)-[a-z0-9]+-[0-9]+\\.amazonaws\\.com/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*@sha256:[a-f0-9]{64}$"}
+    "private_ecr_image": {"type": "string", "pattern": "^[0-9]{12}\\.dkr\\.ecr\\.(us|eu|ap|sa|ca|me|af|il|mx)-[a-z0-9]+-[0-9]+\\.amazonaws\\.com/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*@sha256:[a-f0-9]{64}$"},
+    "public_ecr_image": {
+      "type": "string",
+      "allOf": [
+        {"pattern": "^public\\.ecr\\.aws/[a-z][a-z0-9]+([._-][a-z0-9]+)*/([a-z0-9]+([._-][a-z0-9]+)*/)*[a-z0-9]+([._-][a-z0-9]+)*@sha256:[a-f0-9]{64}$"},
+        {"pattern": "^public\\.ecr\\.aws/[^/]{2,50}/[^@]{2,205}@"},
+        {"pattern": "^[^@]{1,255}@"}
+      ]
+    }
   }
 }
