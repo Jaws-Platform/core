@@ -1,4 +1,5 @@
-// Command jaws-core validates JAWS declarations and operates on local site artifacts.
+// Command jaws runs JAWS Core and Beacon operator commands. The jaws-core
+// invocation keeps the original Core command interface.
 package main
 
 import (
@@ -9,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -262,4 +264,36 @@ func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
 	return code
 }
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, local.OpenTarget)) }
+func main() {
+	args := os.Args[1:]
+	if filepath.Base(os.Args[0]) == "jaws" {
+		os.Exit(runJAWS(args, os.Stdout, os.Stderr))
+	}
+	os.Exit(run(args, os.Stdout, os.Stderr, local.OpenTarget))
+}
+
+func runJAWS(args []string, out, stderr io.Writer) int {
+	const usage = `Usage: jaws <group> <subcommand> [options]
+
+Groups:
+  core    Validate declarations, preview or publish sites, and manage infrastructure
+  beacon  Inspect a deployed Beacon as a customer operator
+
+Run jaws <group> --help for group commands.`
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	switch args[0] {
+	case "--help", "-h", "help":
+		fmt.Fprintln(out, usage)
+		return 0
+	case "core":
+		return run(args[1:], out, stderr, local.OpenTarget)
+	case "beacon":
+		return runBeacon(args[1:], out, stderr, describeBeacon)
+	default:
+		fmt.Fprintf(stderr, "unknown command group %q\n%s\n", args[0], usage)
+		return 2
+	}
+}
