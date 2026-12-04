@@ -300,7 +300,12 @@ func (t killAfterPut) Put(key, previous, digest string, source io.Reader) error 
 	if err := t.Target.Put(key, previous, digest, source); err != nil {
 		return err
 	}
-	return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+		return err
+	}
+	// Delivery can follow the syscall's return. Keep the child at this write
+	// boundary until the kernel terminates it.
+	select {}
 }
 
 func TestKilledPublisher(t *testing.T) {
