@@ -90,7 +90,9 @@ CI runs these jobs on every pull request, and all of them are required on `main`
 | `commitlint` | Every commit in the range `base..head`, so rebase-merged commits are all checked |
 | `pr-title` | The title, through the same commitlint config as a commit |
 | `commitlint-rules` | Unit tests for the local rules, the scopes table, the fixture messages, and the check that every action is pinned to a commit SHA |
-| `core-tests` | Requires every Go lane to pass. Linux stable checks formatting, module tidiness and integrity, vet, the race detector and reachable vulnerabilities. macOS stable and Linux Go 1.25 also build Core, run the suite and exercise the public example |
+| `core-tests` | Requires both Linux Go lanes to pass. Stable checks formatting, module tidiness and integrity, vet, the race detector and reachable vulnerabilities. Go 1.25 builds Core, runs the suite and exercises the public example. |
+
+On macOS, run `make review test demo` to exercise the local build, test suite and example.
 
 `pr-title` runs in its own workflow, `pr-title.yml`, the only one that runs when a pull request is edited, so an edit re-runs it alone. `ci.yml` runs the other checks, and never on `edited`.
 

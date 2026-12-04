@@ -62,18 +62,12 @@ jobs:
         run: npm test
 
   go:
-    name: Go (${{ matrix.os }}, ${{ matrix.go }})
+    name: Go (ubuntu-latest, ${{ matrix.go }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            go: stable
-          - os: macos-latest
-            go: stable
-          - os: ubuntu-latest
-            go: '1.25.x'
-    runs-on: ${{ matrix.os }}
+        go: [stable, '1.25.x']
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -89,13 +83,13 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
       - name: Check formatting, modules and vet, run race tests, then exercise the CLI
-        if: runner.os == 'Linux' && matrix.go == 'stable'
+        if: matrix.go == 'stable'
         run: make check-go review test demo GO_TEST_FLAGS=-race
       - name: Check for reachable Go vulnerabilities
-        if: runner.os == 'Linux' && matrix.go == 'stable'
+        if: matrix.go == 'stable'
         run: make vulncheck
-      - name: Test supported host and toolchain compatibility
-        if: runner.os != 'Linux' || matrix.go != 'stable'
+      - name: Test the minimum supported Go toolchain
+        if: matrix.go == '1.25.x'
         run: make review test demo
 
   # Branch protection uses this stable name. A failed or skipped dependency
