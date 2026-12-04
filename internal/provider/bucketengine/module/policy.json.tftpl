@@ -1,0 +1,91 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PrivateRoles",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": ["arn:aws:s3:::${name}", "arn:aws:s3:::${name}/*"],
+      "Condition": {"ArnNotEquals": {"aws:PrincipalArn": ["${provision_role}", "${recovery_role}", "${data_role}"]}}
+    },
+    {
+      "Sid": "Transport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": ["arn:aws:s3:::${name}", "arn:aws:s3:::${name}/*"],
+      "Condition": {"Bool": {"aws:SecureTransport": "false"}}
+    },
+    {
+      "Sid": "Data",
+      "Effect": "Allow",
+      "Principal": {"AWS": "${data_role}"},
+      "Action": ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::${name}/${prefix}*"
+    },
+    {
+      "Sid": "ListPrefix",
+      "Effect": "Allow",
+      "Principal": {"AWS": "${data_role}"},
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::${name}",
+      "Condition": {"StringLike": {"s3:prefix": "${prefix}*"}}
+    },
+    {
+      "Sid": "DataActions",
+      "Effect": "Deny",
+      "Principal": {"AWS": "${data_role}"},
+      "NotAction": ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject", "s3:ListBucket"],
+      "Resource": ["arn:aws:s3:::${name}", "arn:aws:s3:::${name}/*"]
+    },
+    {
+      "Sid": "PrefixBoundary",
+      "Effect": "Deny",
+      "Principal": {"AWS": "${data_role}"},
+      "Action": ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"],
+      "NotResource": "arn:aws:s3:::${name}/${prefix}*"
+    },
+    {
+      "Sid": "ListBoundary",
+      "Effect": "Deny",
+      "Principal": {"AWS": "${data_role}"},
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::${name}",
+      "Condition": {"StringNotLike": {"s3:prefix": "${prefix}*"}}
+    },
+    {
+      "Sid": "RecoveryEncryption",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${name}/*",
+      "Condition": {
+        "Null": {"s3:x-amz-server-side-encryption": "false"},
+        "StringNotEquals": {"s3:x-amz-server-side-encryption": "AES256"}
+      }
+    },
+    {
+      "Sid": "NoCustomerKeys",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${name}/*",
+      "Condition": {"Null": {"s3:x-amz-server-side-encryption-customer-algorithm": "false"}}
+    },
+    {
+      "Sid": "RecoveryList",
+      "Effect": "Allow",
+      "Principal": {"AWS": "${recovery_role}"},
+      "Action": ["s3:ListBucket", "s3:ListBucketVersions"],
+      "Resource": "arn:aws:s3:::${name}"
+    },
+    {
+      "Sid": "RecoveryVersions",
+      "Effect": "Allow",
+      "Principal": {"AWS": "${recovery_role}"},
+      "Action": ["s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": "arn:aws:s3:::${name}/*"
+    }
+  ]
+}

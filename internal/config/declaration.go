@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,13 +21,17 @@ import (
 	"github.com/zclconf/go-cty/cty"
 )
 
-var registryBlocks = map[string]string{"accounts": "account", "sites": "site", "pipelines": "pipeline", "profiles": "profile", "onboarding": "onboarding"}
+var registryBlocks = map[string]string{
+	"accounts": "account", "sites": "site", "pipelines": "pipeline",
+	"profiles": "profile", "onboarding": "onboarding", "resource_types": "resource_type",
+}
 
 type declaration struct {
 	path      string
 	source    []byte
 	data      map[string]any
 	positions map[string]hcl.Range
+	revision  string
 }
 
 func (d *declaration) problem(field, format string, args ...any) error {
@@ -230,7 +235,7 @@ func (d *declaration) loadRegistries() error {
 
 // Validate the normalized literal data against the released schema before decoding typed policy.
 func readDeclaration(path, typ string, out any) (*declaration, error) {
-	allowed := []string{"deployment", "job"}
+	allowed := []string{"deployment", "job", "resource"}
 	if typ == "platform" {
 		allowed = slices.Collect(maps.Values(registryBlocks))
 	}
@@ -281,6 +286,8 @@ func readDeclaration(path, typ string, out any) (*declaration, error) {
 	if err != nil {
 		return nil, err
 	}
+	// JSON orders the normalized map keys and includes the contents of every loaded registry.
+	d.revision = fmt.Sprintf("%x", sha256.Sum256(raw))
 	return d, json.Unmarshal(raw, out)
 }
 

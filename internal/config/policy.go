@@ -11,8 +11,9 @@ import (
 
 type Platform struct {
 	*declaration
-	Tooling  string `json:"tooling_account"`
-	Accounts map[string]struct {
+	PolicyRevision string `json:"-"`
+	Tooling        string `json:"tooling_account"`
+	Accounts       map[string]struct {
 		ID string `json:"aws_account_id"`
 	} `json:"account"`
 	Profiles map[string]struct{} `json:"profile"`
@@ -21,7 +22,8 @@ type Platform struct {
 		Owned    []string `json:"owned_files"`
 		Audience []string
 	} `json:"site"`
-	Pipelines  map[string]pipeline `json:"pipeline"`
+	Pipelines  map[string]pipeline              `json:"pipeline"`
+	Offerings  map[string]struct{ Kind string } `json:"resource_type"`
 	Onboarding map[string]onboarding
 }
 
@@ -29,7 +31,8 @@ type onboarding struct {
 	Repository, Site string
 	Pipelines        []string
 	Environments     map[string]string
-	ImageSources     []string `json:"image_sources"`
+	ImageSources     []string                 `json:"image_sources"`
+	Grants           map[string]resourceGrant `json:"resource_grants"`
 }
 
 type gate struct {
@@ -59,6 +62,7 @@ type Project struct {
 	*declaration
 	Name            string `json:"project"`
 	Deployment, Job map[string]operation
+	Resource        map[string]Resource
 }
 
 type SiteBinding struct {
@@ -76,6 +80,7 @@ func LoadPlatform(path string) (*Platform, error) {
 		return nil, err
 	}
 	p.declaration = d
+	p.PolicyRevision = d.revision
 	if _, ok := p.Accounts[p.Tooling]; p.Tooling != "" && !ok {
 		return nil, p.problem("tooling_account", "select a registered tooling account")
 	}
@@ -108,6 +113,9 @@ func LoadPlatform(path string) (*Platform, error) {
 			if _, ok := p.Accounts[acct]; !ok {
 				return nil, p.problem(field+".environments."+env, "unknown account %q", acct)
 			}
+		}
+		if err := p.checkResourceGrants(name, entry); err != nil {
+			return nil, err
 		}
 		for _, alias := range entry.Pipelines {
 			pipe, ok := p.Pipelines[alias]
@@ -178,6 +186,11 @@ func (p *Platform) LoadProject(path, repo string) (*Project, error) {
 	}
 	if repo != "" && repo != entry.Repository {
 		return nil, proj.problem("project", "repository URL must match the enrolled URL %q exactly", entry.Repository)
+	}
+	for _, name := range slices.Sorted(maps.Keys(proj.Resource)) {
+		if _, err := p.ResolveBucket(proj, name); err != nil {
+			return nil, err
+		}
 	}
 	for _, kind := range []string{"deployment", "job"} {
 		ops := proj.Deployment

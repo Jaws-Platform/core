@@ -94,8 +94,8 @@ func TestValidateProjects(t *testing.T) {
 	args := []string{"validate", "--platform", f.platform, "--project"}
 	files, err := filepath.Glob(f.root + "/projects/*.hcl")
 	must(t, err)
-	checkCLI(t, 0, append(args, files...), "forecast: deployment release -> api-release, job train -> model-training", "docs: deployment publish -> public-site", "handbook:")
-	write(t, f.project, "contract_version = \"0.4.0\"\nproject = \"docs\"\n")
+	checkCLI(t, 0, append(args, files...), "forecast: deployment release -> api-release, job train -> model-training", "docs: deployment publish -> public-site", "handbook:", "reports: resource results -> private-bucket")
+	write(t, f.project, "contract_version = \"0.5.0\"\nproject = \"docs\"\n")
 	checkCLI(t, 0, append(args, f.project), "no delegated operations")
 	checkCLI(t, 2, append(args, f.project, f.project), "duplicate project")
 	checkCLI(t, 2, append(args, f.root+"/rejected/retarget.hcl"), "deployment.publish.inputs.site")
@@ -103,7 +103,7 @@ func TestValidateProjects(t *testing.T) {
 
 func TestProjectValidation(t *testing.T) {
 	cases := []struct{ test, project, old, new, want string }{
-		{"wrong version", "docs", "0.4.0", "0.3.0", "contract_version"},
+		{"wrong version", "docs", "0.5.0", "0.4.0", "contract_version"},
 		{"duplicate attribute", "docs", "contract_version =", "project = \"docs\"\ncontract_version =", "redefined"},
 		{"duplicate block", "docs", "deployment \"publish\" {", "deployment \"publish\" {}\ndeployment \"publish\" {", "duplicate block"},
 		{"undelegated site", "docs", "directory = \"site\"", "directory = \"site\", site = \"other\"", "deployment.publish.inputs.site"},
@@ -134,6 +134,10 @@ func TestPlatformValidation(t *testing.T) {
 		{"accounts", "222222222222", "111111111111", "account ID already registered"},
 		{"sites", "site \"staff-handbook\"", "site \"product-docs\"", "duplicate block label"},
 		{"profiles", "profile \"gpu-small\"", "site \"gpu-small\"", "only profile blocks"},
+		{"onboarding", "[\"private-bucket\"]", "[\"unknown\"]", "resource_types"},
+		{"onboarding", "[\"dev\", \"prod\"]", "[\"dev\", \"absent\"]", "must map to a registered account"},
+		{"onboarding", "approval_required_in = [\"prod\"]", "approval_required_in = [\"stage\"]", "approval_required_in"},
+		{"resource_types", "on_removal =", "versioning = false\n  on_removal =", "versioning"},
 	}
 	for _, c := range cases {
 		t.Run(c.want, func(t *testing.T) {

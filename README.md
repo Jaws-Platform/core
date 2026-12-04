@@ -6,7 +6,7 @@
 [![CI](https://github.com/Jaws-Platform/core/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/Jaws-Platform/core/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Jaws-Platform/core/blob/main/LICENSE)
 
-JAWS Core validates platform and project HCL declarations against the pinned JAWS contract. It previews and publishes site changes to a local directory or a bound S3 origin with CloudFront.
+JAWS Core validates platform and project HCL declarations against the pinned JAWS contract. It previews and applies governed requests for private buckets and publishes site changes to a local directory or a bound S3 origin with CloudFront.
 
 ## Run a preview
 
@@ -17,11 +17,11 @@ make demo
 make review test
 ```
 
-Core consumes the contract as a Go module. The Go toolchain downloads the revision selected in `go.mod` and verifies it against `go.sum`. The resulting executable embeds the platform and project schemas for HCL contract 0.4.0. Local validation and previews can run offline after the build. [Module pin](go.mod)
+Core embeds the platform and project schemas from JAWS contract v0.5.0, release commit `9f1c8b65ff1a3ed508948c10c858d53858e603b9`. Go verifies the module against `go.sum` when building Core. HCL validation and local site previews can run offline after the build. [Module pin](go.mod) · [Contract release](https://github.com/Jaws-Platform/contract/tree/v0.5.0)
 
 To build and test Core directly from the checkout, run `go build -o ./bin/jaws-core ./cmd/jaws-core` and `go test ./...`. When upgrading from Core v0.1.0, replace `python -m jaws_core` with the compiled executable.
 
-To upgrade declarations from contract v0.3.0, set `contract_version = "0.4.0"` in both platform and project HCL. In each onboarding block replace `organization` and the short repository name with one `repository` containing the full HTTPS URL. Supply that same URL to `--repository`. Finish an in-progress publish with its original Core binary and plan before upgrading. Generate a fresh preview with the new version for subsequent publishes.
+To upgrade from contract v0.4.0, set `contract_version = "0.5.0"` in the platform entry file and each project file. Existing deployments and jobs keep their pipeline labels and inputs. A project needs a separate resource grant to create a bucket. If upgrading from v0.3.0, also replace `organization` and the short repository name in each onboarding block with one `repository` containing the full HTTPS URL. Supply that same URL to `--repository`. Finish an in-progress publish with its original Core binary and plan before upgrading. Generate a fresh preview with the new version for subsequent publishes.
 
 The demo reads the docs project HCL from the pinned module and uses a synthetic build and inventory. The site owns its index and stylesheet. Its existing operator notes stay protected.
 
@@ -165,3 +165,7 @@ Use the SDK credential chain with an identity scoped to the operator binding. A 
 | Bound distribution ARN | Submit or recover the plan's invalidation. | `cloudfront:CreateInvalidation` |
 
 Restrict each action to its resource type. Clearing an owned key requires a delete marker only; leave permanent version deletion outside the publishing role. [AWS S3 policy actions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html)
+
+## Provision a governed private bucket
+
+A storage-only project can declare a logical bucket with `uses` and `environment`. Platform onboarding grants the offering, environments, optional case-sensitive names and one `s3-bucket` ceiling across the project. `bucket preview` shows the physical target, access roles, protected stores, effective policy revision and dependency pins. The trusted executor applies the reviewed operation and returns the binding after checking S3. [Operator setup, approval, retry and retention](examples/private-bucket/README.md)
