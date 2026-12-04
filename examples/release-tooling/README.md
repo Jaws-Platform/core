@@ -1,14 +1,16 @@
 # Prepare Beacon tooling and check service hosts
 
-These examples use the forecast project from the candidate contract. Its API goes through dev and prod. Its status service can go directly to prod. Both use the same project worker. The account IDs, host IDs and image digests in this directory are fictional.
+These examples use the forecast project from the published v0.7.0 contract. Its API goes through dev and prod. Its status service can go directly to prod. Both use the same project worker. The account IDs, host IDs and image digests in this directory are fictional.
 
 Core performs setup checks independently. The automated container release requires customer-installed Beacon on Fargate, durable state in DynamoDB and a Lambda worker per release-enabled project. Beacon coordinates a submitted digest across waits and approvals. The worker verifies authority before acting in each workload account. The controller image will have its own source repository and release cycle. Submission, scheduling, worker execution and host replacement are pending.
 
 ## Prepare the Tooling account bundle offline
 
-Build Core with the matching contract 0.7.0 candidate. Run the following from the Core checkout with `platform` set to the candidate example's `platform.hcl`.
+From the Core checkout, build the CLI and locate the public forecast platform in its pinned Go module.
 
 ```sh
+GOWORK=off make setup
+platform="$(GOWORK=off go list -m -f '{{.Dir}}/examples/platform/platform.hcl' github.com/Jaws-Platform/contract)"
 review_dir="$(mktemp -d)"
 ./bin/jaws-core service prepare-tooling \
   --platform "$platform" --operator examples/release-tooling/operator.json \
@@ -27,16 +29,16 @@ For a project with `name_prefix = "science"`, supply complete worker function an
 
 The module declares a private Linux x86_64 Fargate task, an on-demand DynamoDB table with point-in-time recovery, and a Linux x86_64 image-based Lambda per project. Beacon can query the enrolled partitions and invoke the named workers. Each worker can read its own project partition. The task execution role can pull the Beacon image. The worker image must implement the Lambda runtime interface and reside in the function's region. With cross-account ECR, authorize the installing principal to read the worker image and configure the source repository to allow both function creation and subsequent image retrieval by Lambda. [ECS task execution role](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_execution_IAM_role.html) · [Lambda container images](https://docs.aws.amazon.com/lambda/latest/dg/images-create.html)
 
-A real installation needs operator-approved images, private networking with access to the required AWS endpoints, and an existing protected, versioned S3 state bucket. The partial S3 backend enables encryption and lock files. The operator must verify the bucket owner, credentials, bucket, region, key and recovery access before initialization. Keep generated reviews, actual bindings, provider state and plans private. This candidate has been tested with mock plans. The Beacon and release-worker images and permissions for admitted releases still need to ship. [OpenTofu S3 backend](https://opentofu.org/docs/language/settings/backends/s3/)
+A real installation needs operator-approved images, private networking with access to the required AWS endpoints, and an existing protected, versioned S3 state bucket. The partial S3 backend enables encryption and lock files. The operator must verify the bucket owner, credentials, bucket, region, key and recovery access before initialization. Keep generated reviews, actual bindings, provider state and plans private. The module's acceptance tests exercise mock plans. The Beacon and release-worker images and permissions for admitted releases still need to ship. [OpenTofu S3 backend](https://opentofu.org/docs/language/settings/backends/s3/)
 
 ## Observe dedicated workload hosts
 
 The first workload target is a dedicated Linux EC2 instance per service in each enabled workload account. The operator's private binding names the inspection role, region and instance ID for each registered account and service. The example contains three hosts for two services. The two production entries must select different instances, even if they use different role names. [Example host bindings](hosts.json)
 
-For an installed environment in a commercial AWS region, an operator can run the following with a Tooling identity and the actual bindings. This command calls AWS. The repository tests substitute a local provider or an in-memory SDK transport.
+For an installed environment in a commercial AWS region, set `private_platform` and `private_host_bindings` to the owner-controlled files and use a Tooling identity. This command calls AWS. The repository tests substitute a local provider or an in-memory SDK transport.
 
 ```sh
-./bin/jaws-core service verify-hosts --platform "$platform" --bindings "$private_host_bindings"
+./bin/jaws-core service verify-hosts --platform "$private_platform" --bindings "$private_host_bindings"
 ```
 
 Core checks coverage and dedicated-host collisions before opening a session. It verifies the Tooling account, assumes each exact workload inspection role, and checks the assumed identity. EC2 must return one running instance with the requested ID and expected reservation owner. Systems Manager must return that same instance as an online Linux EC2 managed node. The inspection role needs `ec2:DescribeInstances` and `ssm:DescribeInstanceInformation`. The Tooling caller needs permission to assume that role. [EC2 reservation owner](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_Reservation.html) · [SSM managed node inspection](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_DescribeInstanceInformation.html)

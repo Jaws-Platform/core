@@ -3,7 +3,7 @@ module github.com/Jaws-Platform/core
 go 1.25.0
 
 require (
-	github.com/Jaws-Platform/contract v0.6.0
+	github.com/Jaws-Platform/contract v0.7.0
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.26
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.7
