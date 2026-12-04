@@ -23,6 +23,7 @@ import (
 
 var registryBlocks = map[string]string{
 	"accounts": "account", "sites": "site", "pipelines": "pipeline",
+	"organizations": "organization", "identities": "managed_group",
 	"profiles": "profile", "onboarding": "onboarding", "resource_types": "resource_type",
 }
 
@@ -164,13 +165,24 @@ func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string
 		if _, exists := entries[label]; exists {
 			return nil, d.problem(child, "duplicate block label")
 		}
-		attrs, err := d.body(block.Body, child, nil)
+		attrs, err := d.body(block.Body, child, nestedBlocks(name))
 		if err != nil {
 			return nil, err
 		}
 		entries[label] = attrs
 	}
 	return result, nil
+}
+
+func nestedBlocks(parent string) []string {
+	switch parent {
+	case "organization", "ou":
+		return []string{"ou", "access"}
+	case "account":
+		return []string{"access"}
+	default:
+		return nil
+	}
 }
 
 func parseDeclaration(path string, allowed []string) (*declaration, error) {

@@ -51,7 +51,7 @@ func runService(args []string, out, stderr io.Writer) error {
 	}
 	hub, err := config.LoadPlatform(*platform)
 	if err != nil {
-		return fmt.Errorf("validate platform for contract 0.7.0 tooling preparation: %w", err)
+		return fmt.Errorf("validate platform for tooling preparation: %w", err)
 	}
 	review, err := hub.ToolingEnrollment()
 	if err != nil {
