@@ -12,11 +12,11 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/Jaws-Platform/contract/examples"
 	"github.com/Jaws-Platform/core/internal/provider/local"
 	"github.com/Jaws-Platform/core/internal/workload/site"
 )
 
-const examples = "../../third_party/contract/examples"
 const docsRepository = "https://github.com/example-org/product-docs"
 
 func must(t *testing.T, err error) {
@@ -53,8 +53,8 @@ func newFixture(t *testing.T) fixture {
 	t.Helper()
 	r := t.TempDir()
 	f := fixture{r, r + "/platform/platform.hcl", r + "/project.hcl", r + "/artifact", r + "/inventory.json", r + "/served", r + "/plan.json"}
-	must(t, os.CopyFS(r+"/platform", os.DirFS(examples+"/platform")))
-	write(t, f.project, read(t, examples+"/projects/docs.hcl"))
+	must(t, os.CopyFS(r, examples.Files()))
+	write(t, f.project, read(t, r+"/projects/docs.hcl"))
 	must(t, os.CopyFS(f.artifact, os.DirFS("../../examples/docs-site/artifact")))
 	write(t, f.inventory, read(t, "../../examples/docs-site/inventory.json"))
 	must(t, os.Mkdir(f.target, 0755))
@@ -92,13 +92,13 @@ func checkCLI(t *testing.T, code int, args []string, want ...string) string {
 func TestValidateProjects(t *testing.T) {
 	f := newFixture(t)
 	args := []string{"validate", "--platform", f.platform, "--project"}
-	files, err := filepath.Glob(examples + "/projects/*.hcl")
+	files, err := filepath.Glob(f.root + "/projects/*.hcl")
 	must(t, err)
 	checkCLI(t, 0, append(args, files...), "forecast: deployment release -> api-release, job train -> model-training", "docs: deployment publish -> public-site", "handbook:")
 	write(t, f.project, "contract_version = \"0.4.0\"\nproject = \"docs\"\n")
 	checkCLI(t, 0, append(args, f.project), "no delegated operations")
 	checkCLI(t, 2, append(args, f.project, f.project), "duplicate project")
-	checkCLI(t, 2, append(args, examples+"/rejected/retarget.hcl"), "deployment.publish.inputs.site")
+	checkCLI(t, 2, append(args, f.root+"/rejected/retarget.hcl"), "deployment.publish.inputs.site")
 }
 
 func TestProjectValidation(t *testing.T) {
@@ -119,7 +119,7 @@ func TestProjectValidation(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.test, func(t *testing.T) {
 			f := newFixture(t)
-			write(t, f.project, read(t, examples+"/projects/"+c.project+".hcl"))
+			write(t, f.project, read(t, f.root+"/projects/"+c.project+".hcl"))
 			replace(t, f.project, c.old, c.new)
 			checkCLI(t, 2, []string{"validate", "--platform", f.platform, "--project", f.project}, c.want)
 		})
@@ -204,7 +204,7 @@ func TestRepositoryURLMatching(t *testing.T) {
 
 func TestPrivateSitePreview(t *testing.T) {
 	f := newFixture(t)
-	f.project = examples + "/projects/handbook.hcl"
+	f.project = f.root + "/projects/handbook.hcl"
 	args := f.args("preview", "--inventory", f.inventory)
 	args[slices.Index(args, "--repository")+1] = "https://gitlab.com/example-org/staff-handbook"
 	checkCLI(t, 2, args, "design-only")

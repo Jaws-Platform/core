@@ -1,6 +1,6 @@
 # Contributing
 
-Core reads the released JAWS contract and enforces project policy. Include regression coverage for changes to validation or preview behavior. Coding agents should read [AGENTS.md](AGENTS.md).
+Core reads the pinned JAWS contract and enforces project policy. Include regression coverage for changes to validation or preview behavior. Coding agents should read [AGENTS.md](AGENTS.md).
 
 ## Local development setup
 
@@ -9,12 +9,14 @@ For local development, install Go 1.25 or newer, Node.js 24, [pre-commit](https:
 ```sh
 git clone https://github.com/Jaws-Platform/core.git
 cd core
-git submodule update --init --checkout -- third_party/contract
+go mod download
 npm ci
 pre-commit install
 ```
 
-The pre-commit hook checks staged Go files with `gofmt` and runs `go vet ./...` for changes to Go code, module files or the contract pin. If formatting fails, run `gofmt -w` on the listed files and stage the result. The commit-message hook runs commitlint.
+The pre-commit hook checks staged Go files with `gofmt` and runs `go vet ./...` for changes to Go code or module files. If formatting fails, run `gofmt -w` on the listed files and stage the result. The commit-message hook runs commitlint.
+
+The contract is a Go dependency. To adopt a new release, update `github.com/Jaws-Platform/contract` with `go get` at the intended tag, run `go mod tidy`, and include `go.mod` and `go.sum` in the Core change. Review decoding and policy behavior against that version's public examples.
 
 Use a current stable Go toolchain for the quality checks. The vulnerability scan downloads the pinned scanner and queries the Go advisory database.
 
@@ -40,7 +42,7 @@ Core ships as one on-demand executable. Its built-in workloads have distinct res
 
 A new site storage backend implements the site workload’s target operations. Its implementation must establish writer coordination and stale-write protection for its own storage system. A training or service-release operation belongs in a sibling workload package with its own inputs, success evidence and recovery rules. Durable orchestration belongs to the designated customer-side executor. The CLI may return a receipt and exit.
 
-`make test` checks that configuration imports neither workloads nor providers, and that workloads have no dependency on a concrete provider. CLI tests exercise those boundaries together using the released contract, disposable directories and simulated AWS endpoints. For S3 changes, exercise stale previews, conditional write failures, interrupted publication and cache refresh after a lost response. The standard suite runs locally with test credentials.
+`make test` checks that configuration imports neither workloads nor providers, and that workloads have no dependency on a concrete provider. CLI tests exercise those boundaries together using the pinned contract’s example HCL, disposable directories and simulated AWS endpoints. For S3 changes, exercise stale previews, conditional write failures, interrupted publication and cache refresh after a lost response. The standard suite runs locally with test credentials.
 
 ## Commits
 

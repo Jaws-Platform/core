@@ -17,13 +17,13 @@ make demo
 make review test
 ```
 
-Setup builds a native Go executable at `bin/jaws-core`. The binary embeds the platform and project schemas for contract 0.4.0 from the [pinned contract submodule](third_party/contract). A fresh build fetches that exact commit and the Go dependencies. You can copy the built executable to another directory and run it offline. The local demo reads files from the checkout and requires no AWS credentials.
+Core consumes the contract as a Go module. The Go toolchain downloads the revision selected in `go.mod` and verifies it against `go.sum`. The resulting executable embeds the platform and project schemas for HCL contract 0.4.0. Local validation and previews can run offline after the build. [Module pin](go.mod)
 
-When upgrading from Core v0.1.0, replace `python -m jaws_core` with the compiled executable. The contract checkout has moved from `vendor/contract` to `third_party/contract`.
+To build and test Core directly from the checkout, run `go build -o ./bin/jaws-core ./cmd/jaws-core` and `go test ./...`. When upgrading from Core v0.1.0, replace `python -m jaws_core` with the compiled executable.
 
 To upgrade declarations from contract v0.3.0, set `contract_version = "0.4.0"` in both platform and project HCL. In each onboarding block replace `organization` and the short repository name with one `repository` containing the full HTTPS URL. Supply that same URL to `--repository`. Finish an in-progress publish with its original Core binary and plan before upgrading. Generate a fresh preview with the new version for subsequent publishes.
 
-The demo uses the released docs project and a synthetic build and inventory. The site owns its index and stylesheet. Its existing operator notes stay protected.
+The demo reads the docs project HCL from the pinned module and uses a synthetic build and inventory. The site owns its index and stylesheet. Its existing operator notes stay protected.
 
 ```text
 add        assets/site.css
@@ -31,12 +31,21 @@ overwrite  index.html
 retain     retained/notes.txt
 ```
 
-To use your own declarations and artifact after setup, substitute your paths and enrolled repository URL in this example.
+To try the CLI commands below, run `make setup` in the checkout and copy the example declarations into an editable directory. Keep `contract_examples` set in the same shell for the subsequent examples.
+
+```sh
+module_examples="$(go list -m -f '{{.Dir}}/examples' github.com/Jaws-Platform/contract)"
+contract_examples="$(mktemp -d)"
+cp -R "$module_examples/platform" "$module_examples/projects" "$contract_examples/"
+chmod -R u+w "$contract_examples"
+```
+
+For your own deployment, substitute the paths to your declarations and build and the enrolled repository URL.
 
 ```sh
 ./bin/jaws-core preview \
-  --platform third_party/contract/examples/platform/platform.hcl \
-  --project third_party/contract/examples/projects/docs.hcl \
+  --platform "$contract_examples/platform/platform.hcl" \
+  --project "$contract_examples/projects/docs.hcl" \
   --repository https://github.com/example-org/product-docs --deployment publish \
   --artifact examples/docs-site/artifact --inventory examples/docs-site/inventory.json
 ```
@@ -47,7 +56,7 @@ Core compares the caller-supplied URL to the enrolled URL exactly as written, in
 
 Core can publish public-site files with just the CLI, an artifact and the platform and project declarations. The project selects the build directory. The platform binds that repository to its site and owned file keys. For this local exercise the operator supplies the physical target directory and the enrolled repository URL.
 
-From the checkout, run `make setup`, then run these commands in Bash or Zsh:
+From the checkout, use the example declarations prepared above and run these commands in Bash or Zsh.
 
 ```sh
 workspace=$(mktemp -d)
@@ -56,8 +65,8 @@ printf 'Previous site\n' > "$workspace/served/index.html"
 printf 'Operator notes\n' > "$workspace/served/notes.txt"
 
 site_args=(
-  --platform third_party/contract/examples/platform/platform.hcl
-  --project third_party/contract/examples/projects/docs.hcl
+  --platform "$contract_examples/platform/platform.hcl"
+  --project "$contract_examples/projects/docs.hcl"
   --repository https://github.com/example-org/product-docs --deployment publish
   --artifact examples/docs-site/artifact --target "$workspace/served"
 )
@@ -80,8 +89,8 @@ A platform operator can compare a local build with the current contents of an ex
 
 ```sh
 ./bin/jaws-core preview \
-  --platform third_party/contract/examples/platform/platform.hcl \
-  --project third_party/contract/examples/projects/docs.hcl \
+  --platform "$contract_examples/platform/platform.hcl" \
+  --project "$contract_examples/projects/docs.hcl" \
   --repository https://github.com/example-org/product-docs --deployment publish \
   --artifact examples/docs-site/artifact --s3-binding /path/to/operator/s3-binding.json
 ```
@@ -118,8 +127,8 @@ From the checkout, put your binding at the indicated path and use a fresh plan f
 workspace=$(mktemp -d)
 plan="$workspace/site-plan.json"
 site_args=(
-  --platform third_party/contract/examples/platform/platform.hcl
-  --project third_party/contract/examples/projects/docs.hcl
+  --platform "$contract_examples/platform/platform.hcl"
+  --project "$contract_examples/projects/docs.hcl"
   --repository https://github.com/example-org/product-docs --deployment publish
   --artifact examples/docs-site/artifact
   --s3-binding /path/to/operator/s3-binding.json
