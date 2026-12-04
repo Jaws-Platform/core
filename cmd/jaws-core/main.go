@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -79,6 +80,9 @@ func validate(args []string, out io.Writer) error {
 		}
 		for _, op := range slices.Sorted(maps.Keys(p.Job)) {
 			summary = append(summary, "job "+op+" -> "+p.Job[op].Uses)
+		}
+		for _, name := range slices.Sorted(maps.Keys(p.Resource)) {
+			summary = append(summary, "resource "+name+" -> "+p.Resource[name].Uses)
 		}
 		if len(summary) == 0 {
 			summary = []string{"no delegated operations"}
@@ -207,7 +211,7 @@ func showPreview(out io.Writer, preview site.Preview, label string, b config.Sit
 }
 
 func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
-	usage := "usage: jaws-core {validate|preview|publish} [options]"
+	usage := "usage: jaws-core {validate|preview|publish|bucket} [options]"
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -224,6 +228,8 @@ func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
 			return 0
 		}
 		err = validate(args[1:], out)
+	case "bucket":
+		err = runBucket(context.Background(), args[1:], out, stderr, openBucketProviders)
 	case "preview", "publish":
 		var o options
 		o, err = siteOptions(command, args[1:], stderr)
