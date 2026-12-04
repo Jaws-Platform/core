@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/Jaws-Platform/core/compare/v0.8.0...v0.9.0) (2026-12-04)
+
+
+### Features
+
+* **cli:** support public beacon image digests ([#26](https://github.com/Jaws-Platform/core/issues/26)) ([23bfe2d](https://github.com/Jaws-Platform/core/commit/23bfe2df8ae0854733afe6a2e5954525efec08b6))
+
 ## [0.8.0](https://github.com/Jaws-Platform/core/compare/v0.7.0...v0.8.0) (2026-12-04)
 
 
