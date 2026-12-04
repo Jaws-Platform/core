@@ -18,7 +18,7 @@ type plan struct {
 	Build   artifact.Inventory `json:"build"`
 }
 
-func writePlan(path string, p plan) error {
+func writePlan(path string, p any) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err

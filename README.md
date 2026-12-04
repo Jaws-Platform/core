@@ -6,7 +6,7 @@
 [![CI](https://github.com/Jaws-Platform/core/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/Jaws-Platform/core/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Jaws-Platform/core/blob/main/LICENSE)
 
-JAWS Core validates platform and project HCL declarations against the pinned JAWS contract and previews and publishes site changes in a local workspace.
+JAWS Core validates platform and project HCL declarations against the pinned JAWS contract. It previews and publishes site changes to a local directory or a bound S3 origin with CloudFront.
 
 ## Run a preview
 
@@ -17,7 +17,7 @@ make demo
 make review test
 ```
 
-Setup builds a native Go executable at `bin/jaws-core`. The binary embeds the platform and project schemas from [v0.3.0](https://github.com/Jaws-Platform/contract/releases/tag/v0.3.0), pinned to `924a5733a00b34ad7ce7234a1d1fea78b23aebc6`. A fresh build fetches the pinned public contract submodule and the Go dependencies. You can copy the built executable to another directory and run it offline. Preview reads local inputs and requires no AWS credentials.
+Setup builds a native Go executable at `bin/jaws-core`. The binary embeds the platform and project schemas from [v0.3.0](https://github.com/Jaws-Platform/contract/releases/tag/v0.3.0), pinned to `924a5733a00b34ad7ce7234a1d1fea78b23aebc6`. A fresh build fetches the pinned public contract submodule and the Go dependencies. You can copy the built executable to another directory and run it offline. The local demo reads files from the checkout and requires no AWS credentials.
 
 When upgrading from Core v0.1.0, replace `python -m jaws_core` with the compiled executable. The contract checkout has moved from `vendor/contract` to `third_party/contract`. Existing platform and project declarations still use contract v0.3.0.
 
@@ -86,4 +86,71 @@ A platform operator can compare a local build with the current contents of an ex
 
 Core uses the AWS SDK credential chain. It lists the entire prefix with `s3:ListBucket`, reads each existing publisher-owned object with `s3:GetObject` and computes SHA-256 over its bytes. It sends the expected bucket owner on every request and uses the listed ETag as the condition on the object read. Objects outside the site's ownership are classified by name alone. Include any KMS access required by your owned objects. This reads and transfers the owned bytes on each run. [AWS ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html) · [AWS GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
 
-The report describes observations across multiple requests. Concurrent writers can change the prefix during the scan. The S3 preview produces no executable plan. A listed key that cannot be represented by the contract’s relative file keys, including a directory-marker object ending in a slash, stops the preview and identifies that key.
+The report describes observations across multiple requests. Concurrent writers can change the prefix during the scan. Running this preview without `--plan` prints a report and requires only read access to the S3 destination. A listed key that cannot be represented by the contract’s relative file keys, including a directory-marker object ending in a slash, stops the preview and identifies that key.
+
+## Publish a reviewed S3 plan
+
+Add `distribution_id` to the six-field operator binding to enable a saved S3 plan. Use the ID from the platform's hosting configuration. The original six-field binding still works for the read-only report above. The following values illustrate the complete binding for a dedicated test site.
+
+```json
+{
+  "site": "product-docs",
+  "url": "https://docs.example.com/",
+  "bucket": "example-platform-sites",
+  "prefix": "sites/product-docs/",
+  "region": "us-east-1",
+  "expected_bucket_owner": "123456789012",
+  "distribution_id": "EEXAMPLEDIST"
+}
+```
+
+The existing bucket must have versioning enabled, `BucketOwnerEnforced` ownership and Object Lock disabled. Existing owned objects need a current version ID. Replacing an object supports STANDARD storage and SSE-S3 encryption. Core carries forward its serving headers, user metadata and version-specific tags. New keys use the bucket's default encryption. New HTML and extensionless pages require cache revalidation, and other new assets have a one-hour max age.
+
+The bound CloudFront distribution must be enabled, deployed and owned by the expected account. It must serve this HTTPS root URL as its sole alias, with one default cache behavior pointing to the bound regional S3 origin and prefix. Additional cache behaviors, origin failover, staged traffic splits and Lambda@Edge associations are unsupported. The operator is responsible for any installed CloudFront Functions, including directory-index rewrites.
+
+**Give the publisher an exclusive window.** Pause other writers to the prefix, wait for in-flight work, and hold the routing configuration steady from preview through completion or recovery. S3 operations are conditional per object. Readers can see a mixed release during the update. Protect the binding and plan in the operator workspace. The repository argument selects the declared enrollment; AWS credentials supply the actual cloud authority.
+
+From the checkout, put your binding at the indicated path and use a fresh plan filename outside the artifact. The commands below use Bash or Zsh.
+
+```sh
+workspace=$(mktemp -d)
+plan="$workspace/site-plan.json"
+site_args=(
+  --platform third_party/contract/examples/platform/platform.hcl
+  --project third_party/contract/examples/projects/docs.hcl
+  --repository example-org/product-docs --deployment publish
+  --artifact examples/docs-site/artifact
+  --s3-binding /path/to/operator/s3-binding.json
+)
+./bin/jaws-core preview "${site_args[@]}" --plan "$plan"
+```
+
+Review every proposed change, especially `remove` rows for owned files missing from the build. A build containing an unowned key produces a conflict and prevents plan creation. Apply the reviewed plan with the same binding, build and declarations.
+
+```sh
+./bin/jaws-core publish "${site_args[@]}" --plan "$plan"
+```
+
+Core rechecks the binding, build hashes, owned object revisions and retained key names. It sends verified assets first, HTML next and removals last. A replacement creates a new version. A removal creates a delete marker, leaving prior versions subject to the bucket's lifecycle rules. Core verifies the final owned versions and retained names before refreshing the distribution.
+
+**Recovery.** For an interruption or an unconfirmed cache request, keep the exclusive window and retry the original plan.
+
+```sh
+./bin/jaws-core publish "${site_args[@]}" --plan "$plan" --resume
+```
+
+Resume accepts completed changes with the intended bytes and applies the remainder. An unexpected revision or a changed retained key set calls for a fresh preview and review. For a plan with changes, Core submits one distribution-wide `/*` invalidation. Retries use the same caller reference. The CLI prints the invalidation ID and CloudFront status. `InProgress` means the origin is verified and edge propagation is pending. `Completed` confirms the invalidation finished. A plan with zero changes skips invalidation. [CloudFront invalidation behavior](https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CreateInvalidation.html)
+
+### AWS permissions
+
+Use the SDK credential chain with an identity scoped to the operator binding. A saved-plan preview needs the first three rows. Publishing also needs the mutation and invalidation actions below.
+
+| Scope | Operations | Permissions |
+| --- | --- | --- |
+| Bound bucket and prefix | List current key names. Restrict the bucket-level list grant with the `s3:prefix` condition. | `s3:ListBucket` |
+| Bound bucket and exact owned object keys | Inspect bucket settings and read owned current bytes. | Bucket: `s3:GetBucketVersioning`, `s3:GetBucketOwnershipControls`, `s3:GetBucketObjectLockConfiguration`. Owned keys: `s3:GetObject`. |
+| Bound distribution ARN | Verify the configured origin and alias. | `cloudfront:GetDistribution` |
+| Exact owned object keys | Add or replace objects, carry forward tags on replacements and create delete markers for removals. | `s3:PutObject`, `s3:GetObjectVersionTagging` for replacements, `s3:PutObjectTagging` when copying tags and `s3:DeleteObject` for removals. |
+| Bound distribution ARN | Submit or recover the plan's invalidation. | `cloudfront:CreateInvalidation` |
+
+Restrict each action to its resource type. Clearing an owned key requires a delete marker only; leave permanent version deletion outside the publishing role. [AWS S3 policy actions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html)
