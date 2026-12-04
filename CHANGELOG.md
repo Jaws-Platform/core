@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/Jaws-Platform/core/compare/v0.10.0...v0.10.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **cli:** make release fixture staging writable ([#31](https://github.com/Jaws-Platform/core/issues/31)) ([46c5011](https://github.com/Jaws-Platform/core/commit/46c5011c8ff3f8ed3cb3e4404743eb5c08fa73be))
+
 ## [0.10.0](https://github.com/Jaws-Platform/core/compare/v0.9.0...v0.10.0) (2026-12-04)
 
 
