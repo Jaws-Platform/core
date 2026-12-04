@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	InFlight = "in-flight"
-	Ready    = "ready"
-	Retained = "retained"
-	Kind     = "s3-bucket"
+	InFlight     = "in-flight"
+	Ready        = "ready"
+	Retained     = "retained"
+	NameConflict = "name-conflict"
+	Kind         = "s3-bucket"
 )
 
 // Binding is the immutable identity recorded before the first provider write.
@@ -34,6 +35,19 @@ type Binding struct {
 	DataRole      string `json:"data_role"`
 	RecoveryRole  string `json:"recovery_role"`
 	Prefix        string `json:"prefix"`
+	StateBucket   string `json:"state_bucket,omitempty"`
+	StateRegion   string `json:"state_region,omitempty"`
+	StateKMSKey   string `json:"state_kms_key,omitempty"`
+	StateKey      string `json:"state_key,omitempty"`
+}
+
+// BackendKey resolves the original v0.5 layout for bindings recorded before
+// the ledger stored an explicit location. The S3 backend locks key + ".tflock".
+func (b Binding) BackendKey() string {
+	if b.StateKey != "" {
+		return b.StateKey
+	}
+	return "jaws/private-bucket/" + b.PhysicalName + "/" + b.ID + ".tfstate"
 }
 
 type Record struct {
@@ -51,9 +65,12 @@ type Ledger interface {
 }
 
 type Engine interface {
+	NameTaken(context.Context, Binding) (bool, error)
+	PreflightNew(context.Context, Binding) error
 	Preflight(context.Context, Binding) error
 	Ensure(context.Context, Binding, bool) error
 	VerifyAbsent(context.Context, Binding) error
+	VerifyConflict(context.Context, Binding) error
 }
 
 type Settings struct {
@@ -103,6 +120,10 @@ func VerifySignature(key, signature, message string) error {
 	return nil
 }
 
+// ErrNameTaken means the provider definitively rejected this bucket create.
+// An admitted attempt must still be reconciled with any concurrent writer.
+var ErrNameTaken = errors.New("reviewed name is taken; reconcile the reservation and preview again")
+
 func Apply(ctx context.Context, store Ledger, engine Engine, reviewed, current Plan, signature, key string) (*Record, error) {
 	if reviewed != current {
 		return nil, errors.New("reviewed plan or governing policy changed; preview again")
@@ -138,6 +159,15 @@ func Apply(ctx context.Context, store Ledger, engine Engine, reviewed, current P
 		if err := engine.Preflight(ctx, b); err != nil {
 			return nil, err
 		}
+		existing, err := store.Lookup(ctx, b.Project, b.Kind, b.Name)
+		if err != nil {
+			return nil, err
+		}
+		if existing == nil {
+			if err := engine.PreflightNew(ctx, b); err != nil {
+				return nil, err
+			}
+		}
 		rec, err := store.Reserve(ctx, b, current.Limit)
 		if err != nil {
 			return nil, err
@@ -146,6 +176,12 @@ func Apply(ctx context.Context, store Ledger, engine Engine, reviewed, current P
 			return nil, errors.New("binding changed or retained; review the recorded owner")
 		}
 		if err := engine.Ensure(ctx, b, rec.Status == Ready); err != nil {
+			if errors.Is(err, ErrNameTaken) && rec.Status == InFlight {
+				if holdErr := store.Transition(ctx, b, InFlight, NameConflict); holdErr != nil {
+					return nil, errors.Join(err, holdErr)
+				}
+				return nil, fmt.Errorf("%w (binding %s); drain writers and review owner release for collision", err, b.ID)
+			}
 			return nil, fmt.Errorf("provisioning incomplete, reservation %s remains charged: %w", b.ID, err)
 		}
 		if err := store.Transition(ctx, b, rec.Status, Ready); err != nil {

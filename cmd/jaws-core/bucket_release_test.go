@@ -56,7 +56,7 @@ func TestOwnerCapacityRelease(t *testing.T) {
 			}
 			dir := t.TempDir()
 			ctx := context.Background()
-			l := &releaseLedger{stored: &bucket.Record{Binding: bucket.Binding{ID: "first", Name: "results", Project: "reports"}, Status: bucket.Retained}}
+			l := &releaseLedger{stored: &bucket.Record{Binding: bucket.Binding{ID: "first", Name: "results", Project: "reports", StateBucket: "tooling-state", StateRegion: "us-west-2", StateKey: "archived/results.tfstate"}, Status: bucket.Retained}}
 			e := &absenceObserver{present: true}
 			req := bucketRequest{hub: &config.Platform{PolicyRevision: "a"}, project: &config.Project{Name: "reports"}, ledger: l, engine: e, op: bucketOperator{OwnerKey: base64.StdEncoding.EncodeToString(pub)}, o: bucketOptions{name: "results", plan: filepath.Join(dir, "release.json"), disposition: mode}}
 			if mode == "transferred" {

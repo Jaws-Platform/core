@@ -10,7 +10,7 @@ Use separately authorized owner credentials to prepare the tooling and target ac
 | --- | --- |
 | Engine state | Dedicated tooling-account S3 bucket with the four public-access blocks, versioning, encryption and no version expiry. Default to SSE-S3 or set `state_kms_key` to the customer KMS key ARN and grant independent recovery access. Core uses native S3 lockfiles and a separate state key per binding. |
 | Provisioning ledger | Dedicated single-region tooling-account DynamoDB table with string partition key `pk`, string sort key `sk`, PITR enabled and TTL disabled. Keep its ARN stable across enrollment changes. Preview needs the table description, continuous-backup and TTL descriptions, `GetItem` and `Query`. Apply additionally needs transactional `PutItem`, `UpdateItem` and `ConditionCheckItem`. The owner release path also needs `DeleteItem`. |
-| Provisioning role | Tooling executor can access the state key and its `.tflock` and assume a target-account provisioning role. Only the trusted provisioner can use its `jaws-<binding ID>` session names. Allow target bucket creation/configuration, reading bucket settings and tags, and `cloudtrail:LookupEvents` in the target region. Keep bucket deletion and permanent object-version deletion outside the role. |
+| Provisioning role | Tooling executor can access the state key and its `.tflock` and assume a target-account provisioning role. Only the trusted provisioner can use its `jaws-<binding ID>` session names. Allow target bucket creation/configuration and tag-on-create (`s3:TagResource`), reading bucket settings and tags, and `cloudtrail:LookupEvents` in the target region. Keep bucket deletion and permanent object-version deletion outside the role. |
 | Project access | Assign a distinct data identity to each project's trust boundary. Keep it out of provisioning, state, quota and approval roles. Bind the object prefix with its trailing `/`. Bootstrap IAM must keep workload identities from writing an unconfigured bucket during creation. |
 | Customer recovery | Independently authorize the owner to inspect and restore the S3 backend, its locks and version history, recover the provisioning table and any encryption keys, and retrieve target object versions. For cross-account recovery, also grant the recovery role the corresponding identity-policy permissions. Verify access from an independent session. |
 
@@ -30,7 +30,18 @@ Bootstrap checks the table, protected bucket and assumed target account. Check I
 
 ## Review and apply
 
-The saved plan describes one logical operation. A fresh creation preview proposes a unique binding ID and physical name. Review its settings, project, account, region, data role and prefix, recovery role, plan identity and policy revision. The protected approver reproduces the digest from the reviewed file and signs its ASCII bytes. This OpenSSL 3 example uses a protected PEM private key.
+The saved plan describes one logical operation. A fresh creation preview assigns a binding ID and checks the exact proposed physical name using the verified target workload account.
+
+| Platform onboarding | First bucket name for `resource "results"` | After a confirmed collision in production |
+| --- | --- | --- |
+| `reports` omits `name_prefix` | `results` | `results-333333333333` |
+| `cost-reports` sets `name_prefix = "finance"` | `finance-results` | `finance-results-333333333333` |
+
+The same prefix applies in dev. Its collision fallback uses the dev account ID. Both projects have bindings in `operator.json`. To preview the second example, select `projects/cost-reports.hcl` and the enrolled URL `https://git.example.org/teams/cost-reports`. The project supplies only the logical resource label, offering and environment.
+
+Preview holds on an inconclusive response, including an access denial. A fallback must itself be available and fit S3's 63-character limit. If another caller takes the reviewed name before reservation, apply stops. Generate a fresh preview and obtain any required approval. Previewing a bucket in `us-east-1` is supported. Core holds new global-namespace creates there because a same-account create racing the final check can succeed and reset an existing bucket's ACL. Existing owned buckets can still be verified and reconciled there. The generic workload targets use `us-west-2`. [S3 CreateBucket behavior](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html#API_CreateBucket_Errors)
+
+Review its settings, project, account, region, data role and prefix, recovery role, plan identity and policy revision. The protected approver reproduces the digest from the reviewed file and signs its ASCII bytes. This OpenSSL 3 example uses a protected PEM private key.
 
 ```bash
 "$core" bucket digest --plan "$work/results.json" > "$work/reviewed-digest"
@@ -43,10 +54,26 @@ For standing grants omit `--signature`. Apply resolves the current platform and 
 
 ## Resume and retain
 
-After an interruption, retry the same apply. The protected reservation identifies the state key, provisioning session and physical bucket. Core checks ownership before resuming configuration or repairing a missing state binding. A matching name alone leaves the slot occupied for owner reconciliation. Save the ready binding, access prefix and identity in the customer workspace.
+A prefix addition, change or removal affects the next allocation. Keep the protected provisioning table and its project and kind partition stable. New reservations record the backend bucket, region, encryption key selection and state key. The native lock is the state key followed by `.tflock`. A v0.5.0 ledger row recorded the physical bucket and binding ID. Its reviewed ensure plan recorded the backend bucket, region and KMS key. Add the plan path to the protected operator file, keyed by the original binding ID. Relative paths resolve beside that file.
+
+```json
+{
+  "legacy_plans": {
+    "0123456789abcdef0123456789abcdef": "archive/results-v0.5-plan.json"
+  }
+}
+```
+
+Core checks the plan against the ledger binding, provisioning table and tooling account. It opens the original `jaws/private-bucket/<physical-name>/<binding-id>.tfstate` key and its adjacent lock. If the operator cannot supply the matching archive, recover it from protected records before resuming. Keep the original operator file and reviewed plans with the ledger backups.
+
+Scope provisioning and independent recovery permissions for **each recorded binding**. Use the exact target bucket ARN, object path, state key and lock key. Keep the legacy bucket and state permissions while authorizing new names. A policy restricted to `jaws-*` will miss new buckets and state keys that contain their names. Verify the recorded data and recovery roles can read their intended object versions and that the recovery role can retrieve versioned state and decrypt its KMS key. The STS session name identifies the provisioning attempt. The physical prefix never rewrites that session name, a role ARN or an application key such as `uploads/`.
+
+After an interruption, retry the same apply under the policy version it reviewed. If the policy or contract version changed, preview the original binding again and obtain any required approval. The protected reservation identifies the state key, provisioning session and physical bucket. Core checks ownership before resuming configuration or repairing a missing state binding. If the protected binding tag, state or creation evidence cannot establish ownership, the reservation stays charged for reconciliation. In `us-east-1`, recovery requires the recorded state and matching live tag. Save the ready binding, access prefix and identity in the customer workspace.
 
 After removing or renaming a declaration, run `bucket preview` with the common arguments and no `--resource` to list missing declarations with their charged bindings. Select each old logical name with `--resource`, save its retention plan, and apply that plan with the applicable approval. Retention records the existing private bucket and keeps its OpenTofu state, versions, recovery access and slot. Preview a replacement name as a separate request under the current ceiling.
 
 To relinquish a slot, the owner pauses and drains provisioning writers and removes the declaration. Use `bucket review-release` with the common arguments, `--resource`, a fresh `--plan` path and either `--disposition absent` or `--disposition transferred --recipient NEW_OWNER`. For a transfer, first complete the protected ownership, access and state handoff and retain its evidence. The owner signs the reviewed receipt using `bucket digest --owner-release --plan FILE` and the separate owner key. Run `bucket release` with the common arguments, `--resource`, `--plan` and `--signature`. For absence, Core checks S3 with the recorded owner and region. For a completed transfer, it requires the owner's signature naming the binding and recipient. The transaction checks the binding generation and updates capacity. Archive the signed receipt with the handoff or absence evidence.
+
+A definitive S3 create conflict after reservation can leave the binding in `name-conflict`. Drain all writers before using the owner-signed `--disposition collision` review and release. Core checks the original state and independently verifies that the reservation does not own the bucket. The foreign-account inventory check requires `s3:ListAllMyBuckets` in the target account. Keep the reservation if verification is inconclusive. Once released, start with a fresh preview and obtain the approval required for its exact name.
 
 The generic suite exercises admission, approvals, contention, interrupted creation and retention locally. Live first-write checks, cross-project and prefix denials, independent recovery and retrieval of retained versions belong in the customer's private qualification workspace.

@@ -17,7 +17,7 @@ import (
 const (
 	Version         = "1.13.11"
 	ProviderVersion = "6.73.0"
-	ModuleDigest    = "56838243561869b8fc3c912b9349062fcdf77b62da066beb1901183b27160604"
+	ModuleDigest    = "5e0bcc218719557f7bb9e8e6712076367ed5f3278b32adadbb5681bef0a8a31f"
 )
 
 // Archives from the upstream release's tofu_1.13.11_SHA256SUMS.

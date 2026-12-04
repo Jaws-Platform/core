@@ -121,4 +121,18 @@ func TestDynamoDBLocalBucketLifecycle(t *testing.T) {
 	if _, err := store.Reserve(ctx, anotherProject, 1); err != nil {
 		t.Fatal(err)
 	}
+	transition(anotherProject, bucket.InFlight, bucket.NameConflict)
+	conflict, err := store.Lookup(ctx, anotherProject.Project, anotherProject.Kind, anotherProject.Name)
+	if err != nil || conflict == nil || conflict.Binding != anotherProject || conflict.Status != bucket.NameConflict {
+		t.Fatalf("recorded collision: %+v, %v", conflict, err)
+	}
+	if err := store.Transition(ctx, anotherProject, bucket.InFlight, bucket.Ready); err == nil {
+		t.Fatal("stale writer overwrote a confirmed collision")
+	}
+	if err := store.Release(ctx, anotherProject, bucket.NameConflict); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Reserve(ctx, anotherProject, 1); err == nil {
+		t.Fatal("released conflicting generation replayed")
+	}
 }

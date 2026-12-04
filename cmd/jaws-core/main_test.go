@@ -95,7 +95,7 @@ func TestValidateProjects(t *testing.T) {
 	files, err := filepath.Glob(f.root + "/projects/*.hcl")
 	must(t, err)
 	checkCLI(t, 0, append(args, files...), "forecast: deployment release -> api-release, job train -> model-training", "docs: deployment publish -> public-site", "handbook:", "reports: resource results -> private-bucket")
-	write(t, f.project, "contract_version = \"0.5.0\"\nproject = \"docs\"\n")
+	write(t, f.project, "contract_version = \"0.6.0\"\nproject = \"docs\"\n")
 	checkCLI(t, 0, append(args, f.project), "no delegated operations")
 	checkCLI(t, 2, append(args, f.project, f.project), "duplicate project")
 	checkCLI(t, 2, append(args, f.root+"/rejected/retarget.hcl"), "deployment.publish.inputs.site")
@@ -103,7 +103,7 @@ func TestValidateProjects(t *testing.T) {
 
 func TestProjectValidation(t *testing.T) {
 	cases := []struct{ test, project, old, new, want string }{
-		{"wrong version", "docs", "0.5.0", "0.4.0", "contract_version"},
+		{"wrong version", "docs", "0.6.0", "0.5.0", "contract_version"},
 		{"duplicate attribute", "docs", "contract_version =", "project = \"docs\"\ncontract_version =", "redefined"},
 		{"duplicate block", "docs", "deployment \"publish\" {", "deployment \"publish\" {}\ndeployment \"publish\" {", "duplicate block"},
 		{"undelegated site", "docs", "directory = \"site\"", "directory = \"site\", site = \"other\"", "deployment.publish.inputs.site"},

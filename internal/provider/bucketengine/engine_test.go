@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,7 +31,7 @@ func TestPins(t *testing.T) {
 	if moduleChecksum() != ModuleDigest {
 		t.Fatal("embedded module differs from release pin")
 	}
-	for _, setting := range []string{"use_lockfile = true", "encrypt      = true", "prevent_destroy = true", Version, ProviderVersion} {
+	for _, setting := range []string{"use_lockfile = true", "encrypt      = true", "prevent_destroy = true", "max_retries = 1", Version, ProviderVersion} {
 		if !strings.Contains(string(module), setting) {
 			t.Error(setting)
 		}
@@ -100,9 +101,17 @@ func TestProofBeforeImport(t *testing.T) {
 		tracked, success bool
 	}{
 		{"tag and protected state", i.BindingID, "", true, true}, {"tag alone", i.BindingID, "", false, false}, {"no evidence", "", "", false, false},
-		{"matching create", "", "ours", false, true}, {"foreign create", "", "foreign", false, false}, {"delete after matching create", "", "deleted", false, false}, {"wrong tag", "foreign", "ours", false, false},
+		{"matching create", i.BindingID, "ours", false, true}, {"matching event without current tag", "", "ours", false, false}, {"foreign create", i.BindingID, "foreign", false, false}, {"delete after matching create", i.BindingID, "deleted", false, false}, {"wrong tag", "foreign", "ours", false, false},
+		{"verified competing reservation", strings.Repeat("2", 32), "competitor", false, false},
+		{"unverified competing reservation", strings.Repeat("2", 32), "foreign", false, false},
+		{"east state and tag", i.BindingID, "", true, true},
+		{"east ambiguous create", i.BindingID, "ours", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			i := i
+			if strings.HasPrefix(tc.name, "east ") {
+				i.Region = "us-east-1"
+			}
 			cfg := aws.Config{Region: i.Region, Credentials: credentials.NewStaticCredentialsProvider("test", "test", "")}
 			cfg.HTTPClient = transport(func(r *http.Request) (*http.Response, error) {
 				if strings.Contains(r.URL.Host, "s3.") {
@@ -122,6 +131,11 @@ func TestProofBeforeImport(t *testing.T) {
 					ev.UserIdentity.Type = "AssumedRole"
 					ev.UserIdentity.SessionContext.SessionIssuer.ARN = i.ProvisionRole
 					ev.UserIdentity.ARN = sessionARN(i)
+					if tc.event == "competitor" {
+						other := i
+						other.BindingID = tc.tag
+						ev.UserIdentity.ARN = sessionARN(other)
+					}
 					if tc.event == "foreign" {
 						ev.UserIdentity.ARN += "-other"
 					}
@@ -142,7 +156,7 @@ func TestProofBeforeImport(t *testing.T) {
 				return response(200, string(b)), nil
 			})
 			err := prove(context.Background(), clients{target: cfg, bucket: s3.NewFromConfig(cfg)}, i, tc.tracked)
-			if (err == nil) != tc.success {
+			if (err == nil) != tc.success || errors.Is(err, ErrNameTaken) != (tc.event == "competitor") {
 				t.Fatalf("success=%t; got %v", tc.success, err)
 			}
 		})

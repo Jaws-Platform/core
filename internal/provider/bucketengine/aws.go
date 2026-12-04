@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 
@@ -13,10 +14,11 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 type Config struct{ TofuPath, StateBucket, StateRegion, ToolingAccount, StateKMSKey string }
-type Intent struct{ BindingID, PhysicalName, Account, Region, ProvisionRole, DataRole, RecoveryRole, Prefix string }
+type Intent struct{ BindingID, PhysicalName, Account, Region, ProvisionRole, DataRole, RecoveryRole, Prefix, StateKey string }
 type Engine struct {
 	cfg     Config
 	archive []byte
@@ -25,18 +27,25 @@ type Engine struct {
 var (
 	account    = regexp.MustCompile("^[0-9]{12}$")
 	region     = regexp.MustCompile("^[a-z]{2}(-[a-z0-9]+)+-[0-9]+$")
-	name       = regexp.MustCompile("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+	name       = regexp.MustCompile("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 	role       = regexp.MustCompile("^arn:aws:iam::([0-9]{12}):role/([a-zA-Z0-9_+=,@.-]+/)*[a-zA-Z0-9_+=,@.-]+$")
 	prefixPath = regexp.MustCompile("^([a-zA-Z0-9_+=,@.-]+/)+$")
 	bindingID  = regexp.MustCompile("^[0-9a-f]{32}$")
 )
 
-func New(cfg Config) (*Engine, error) {
+func (cfg Config) validate() error {
 	if !account.MatchString(cfg.ToolingAccount) || !region.MatchString(cfg.StateRegion) || !name.MatchString(cfg.StateBucket) {
-		return nil, errors.New("invalid customer S3 backend account, region or bucket")
+		return errors.New("invalid customer S3 backend account, region or bucket")
 	}
 	if cfg.StateKMSKey != "" && !strings.HasPrefix(cfg.StateKMSKey, "arn:aws:kms:"+cfg.StateRegion+":"+cfg.ToolingAccount+":key/") {
-		return nil, errors.New("backend encryption key must belong to the tooling account and region")
+		return errors.New("backend encryption key must belong to the tooling account and region")
+	}
+	return nil
+}
+
+func New(cfg Config) (*Engine, error) {
+	if err := cfg.validate(); err != nil {
+		return nil, err
 	}
 	archive, err := pinnedArchive(cfg.TofuPath)
 	if err != nil {
@@ -45,8 +54,18 @@ func New(cfg Config) (*Engine, error) {
 	return &Engine{cfg, archive}, nil
 }
 
+// WithBackend selects the reservation's protected state location while retaining
+// the verified executable and the enrolled tooling account.
+func (e Engine) WithBackend(bucket, region, kmsKey string) (*Engine, error) {
+	e.cfg.StateBucket, e.cfg.StateRegion, e.cfg.StateKMSKey = bucket, region, kmsKey
+	if err := e.cfg.validate(); err != nil {
+		return nil, err
+	}
+	return &e, nil
+}
+
 func (e *Engine) validate(i Intent) error {
-	if !name.MatchString(i.PhysicalName) || i.PhysicalName == e.cfg.StateBucket || !account.MatchString(i.Account) || !region.MatchString(i.Region) {
+	if !name.MatchString(i.PhysicalName) || !account.MatchString(i.Account) || !region.MatchString(i.Region) {
 		return errors.New("invalid target bucket, account or region")
 	}
 	if !prefixPath.MatchString(i.Prefix) || strings.Contains("/"+i.Prefix, "/../") || strings.Contains("/"+i.Prefix, "/./") {
@@ -70,13 +89,16 @@ type clients struct {
 }
 
 func (e *Engine) connect(ctx context.Context, i Intent) (clients, error) {
-	var c clients
-	if err := e.validate(i); err != nil {
-		return c, err
-	}
-	var err error
-	c.tooling, err = config.LoadDefaultConfig(ctx, config.WithRegion(e.cfg.StateRegion))
+	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(e.cfg.StateRegion))
 	if err != nil {
+		return clients{}, err
+	}
+	return e.connectWithConfig(ctx, i, cfg)
+}
+
+func (e *Engine) connectWithConfig(ctx context.Context, i Intent, cfg aws.Config) (clients, error) {
+	c := clients{tooling: cfg}
+	if err := e.validate(i); err != nil {
 		return c, err
 	}
 	svc := sts.NewFromConfig(c.tooling)
@@ -120,6 +142,66 @@ func code(err error, allowed ...string) bool {
 		}
 	}
 	return false
+}
+
+// NameTaken observes the global name using the verified target role. A
+// successful HEAD in any account or region proves a collision. S3 returns
+// generic HEAD errors for both missing and inaccessible buckets.
+func (e *Engine) NameTaken(ctx context.Context, i Intent) (bool, error) {
+	c, err := e.connect(ctx, i)
+	if err != nil {
+		return false, err
+	}
+	if i.PhysicalName == e.cfg.StateBucket {
+		present, err := exists(ctx, c.state, e.cfg.StateBucket, e.cfg.ToolingAccount, e.cfg.StateRegion)
+		if err != nil {
+			return false, err
+		}
+		if !present {
+			return false, errors.New("customer-owned engine state bucket is absent")
+		}
+		return true, nil
+	}
+	return nameTaken(ctx, c.bucket, i)
+}
+
+func nameTaken(ctx context.Context, c *s3.Client, i Intent) (bool, error) {
+	head := &s3.HeadBucketInput{Bucket: &i.PhysicalName}
+	_, err := c.HeadBucket(ctx, head)
+	// Cross-region redirects identify where to retry a signed HEAD. A
+	// location header on a denial does not establish availability.
+	var redirect *smithyhttp.ResponseError
+	if errors.As(err, &redirect) && redirect.HTTPStatusCode() == http.StatusMovedPermanently {
+		hint := redirect.HTTPResponse().Header.Get("x-amz-bucket-region")
+		if hint != i.Region && region.MatchString(hint) {
+			_, err = c.HeadBucket(ctx, head, func(o *s3.Options) { o.Region = hint })
+			if err != nil {
+				return false, fmt.Errorf("regional confirmation for %s is inconclusive: %w", i.PhysicalName, err)
+			}
+		}
+	}
+	if err == nil {
+		return true, nil
+	}
+	if code(err, "NotFound", "NoSuchBucket", "404") {
+		_, err = c.GetBucketVersioning(ctx, &s3.GetBucketVersioningInput{Bucket: &i.PhysicalName, ExpectedBucketOwner: &i.Account})
+		if code(err, "NoSuchBucket") {
+			return false, nil
+		}
+		if err == nil {
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("availability of %s is inconclusive: %w", i.PhysicalName, err)
+}
+
+// Shared-namespace CreateBucket in us-east-1 can succeed and reset another
+// same-account bucket's ACLs between the last observation and the write.
+func CheckCreateRegion(region string) error {
+	if region == "us-east-1" {
+		return errors.New("new shared-namespace bucket creation in us-east-1 is unavailable: S3 can reset an existing same-account bucket on a concurrent create")
+	}
+	return nil
 }
 
 func exists(ctx context.Context, c *s3.Client, bucket, owner, region string) (bool, error) {
@@ -190,6 +272,9 @@ func checkStorage(ctx context.Context, c *s3.Client, bucket, owner string, backe
 // Preflight uses read-only AWS operations. The native S3 lock is selected in
 // the embedded backend. Its IAM permissions must be established at bootstrap.
 func (e *Engine) Preflight(ctx context.Context, i Intent) error {
+	if i.PhysicalName == e.cfg.StateBucket {
+		return errors.New("target is the protected state bucket")
+	}
 	c, err := e.connect(ctx, i)
 	if err != nil {
 		return err
@@ -243,4 +328,29 @@ func (e *Engine) VerifyAbsent(ctx context.Context, i Intent) error {
 		return errors.New("bucket still exists")
 	}
 	return nil
+}
+
+// Conflict release needs account-wide evidence, including buckets in regions
+// outside the binding. A denied HEAD can also describe a bucket we own.
+func accountOwns(ctx context.Context, c *s3.Client, physical string) (bool, error) {
+	pages := s3.NewListBucketsPaginator(c, &s3.ListBucketsInput{Prefix: &physical, MaxBuckets: aws.Int32(100)})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return false, fmt.Errorf("cannot verify the workload account's buckets: %w", err)
+		}
+		if aws.ToString(page.Prefix) != physical || page.Owner == nil || aws.ToString(page.Owner.ID) == "" {
+			return false, errors.New("incomplete account bucket listing; hold reservation")
+		}
+		for _, b := range page.Buckets {
+			name := aws.ToString(b.Name)
+			if !strings.HasPrefix(name, physical) {
+				return false, errors.New("unexpected bucket in account listing; hold reservation")
+			}
+			if name == physical {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Jaws-Platform/core/internal/provider/bucketengine"
 	"github.com/Jaws-Platform/core/internal/provider/bucketledger"
@@ -28,20 +29,65 @@ func openBucketProviders(ctx context.Context, op bucketOperator, tooling string)
 	if err != nil {
 		return nil, nil, err
 	}
-	return ledger, awsBucketEngine{engine}, nil
+	return ledger, awsBucketEngine{engine: engine, operator: op, tooling: tooling}, nil
 }
 
-type awsBucketEngine struct{ engine *bucketengine.Engine }
+type awsBucketEngine struct {
+	engine   *bucketengine.Engine
+	operator bucketOperator
+	tooling  string
+}
 
 func intent(b bucket.Binding) bucketengine.Intent {
-	return bucketengine.Intent{BindingID: b.ID, PhysicalName: b.PhysicalName, Account: b.Account, Region: b.Region, ProvisionRole: b.ProvisionRole, DataRole: b.DataRole, RecoveryRole: b.RecoveryRole, Prefix: b.Prefix}
+	return bucketengine.Intent{BindingID: b.ID, PhysicalName: b.PhysicalName, Account: b.Account, Region: b.Region, ProvisionRole: b.ProvisionRole, DataRole: b.DataRole, RecoveryRole: b.RecoveryRole, Prefix: b.Prefix, StateKey: b.BackendKey()}
 }
+func (e awsBucketEngine) backend(b bucket.Binding) (*bucketengine.Engine, error) {
+	backend, err := e.operator.recordedBackend(b, e.tooling)
+	if err != nil {
+		return nil, err
+	}
+	return e.engine.WithBackend(backend.Bucket, backend.Region, backend.KMSKey)
+}
+
+func (e awsBucketEngine) NameTaken(ctx context.Context, b bucket.Binding) (bool, error) {
+	return e.engine.NameTaken(ctx, intent(b))
+}
+
 func (e awsBucketEngine) Preflight(ctx context.Context, b bucket.Binding) error {
-	return e.engine.Preflight(ctx, intent(b))
+	engine, err := e.backend(b)
+	if err != nil {
+		return err
+	}
+	return engine.Preflight(ctx, intent(b))
 }
+
+func (e awsBucketEngine) PreflightNew(_ context.Context, b bucket.Binding) error {
+	return bucketengine.CheckCreateRegion(b.Region)
+}
+
 func (e awsBucketEngine) Ensure(ctx context.Context, b bucket.Binding, ready bool) error {
-	return e.engine.Ensure(ctx, intent(b), ready)
+	engine, err := e.backend(b)
+	if err != nil {
+		return err
+	}
+	err = engine.Ensure(ctx, intent(b), ready)
+	if errors.Is(err, bucketengine.ErrNameTaken) {
+		return bucket.ErrNameTaken
+	}
+	return err
 }
+
 func (e awsBucketEngine) VerifyAbsent(ctx context.Context, b bucket.Binding) error {
-	return e.engine.VerifyAbsent(ctx, intent(b))
+	engine, err := e.backend(b)
+	if err != nil {
+		return err
+	}
+	return engine.VerifyAbsent(ctx, intent(b))
+}
+func (e awsBucketEngine) VerifyConflict(ctx context.Context, b bucket.Binding) error {
+	engine, err := e.backend(b)
+	if err != nil {
+		return err
+	}
+	return engine.VerifyConflict(ctx, intent(b))
 }

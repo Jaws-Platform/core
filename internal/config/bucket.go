@@ -19,6 +19,7 @@ type resourceGrant struct {
 // capacity against the current ledger, including whether a reservation already exists.
 type BucketGrant struct {
 	Project, Name, Kind, Offering, Environment  string
+	NamePrefix                                  string
 	AccountID, ToolingAccountID, PolicyRevision string
 	MaxPerProject                               int
 	ApprovalRequired                            bool
@@ -81,7 +82,7 @@ func (p *Platform) ResolveBucket(proj *Project, name string) (BucketGrant, error
 	return BucketGrant{
 		Project: proj.Name, Name: name, Kind: offering.Kind, Offering: resource.Uses, Environment: resource.Environment,
 		AccountID: p.Accounts[entry.Environments[resource.Environment]].ID, ToolingAccountID: p.Accounts[p.Tooling].ID,
-		PolicyRevision: p.PolicyRevision, MaxPerProject: grant.MaxPerProject,
+		PolicyRevision: p.PolicyRevision, MaxPerProject: grant.MaxPerProject, NamePrefix: entry.NamePrefix,
 		ApprovalRequired: p.BucketApprovalRequired(proj.Name, resource.Environment),
 	}, nil
 }

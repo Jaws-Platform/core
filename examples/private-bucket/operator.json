@@ -9,7 +9,7 @@
     "reports": {
       "dev": {
         "account": "222222222222",
-        "region": "us-east-1",
+        "region": "us-west-2",
         "provision_role": "arn:aws:iam::222222222222:role/example-provision",
         "data_role": "arn:aws:iam::222222222222:role/reports-dev-data",
         "recovery_role": "arn:aws:iam::111111111111:role/example-recovery",
@@ -17,9 +17,27 @@
       },
       "prod": {
         "account": "333333333333",
-        "region": "us-east-1",
+        "region": "us-west-2",
         "provision_role": "arn:aws:iam::333333333333:role/example-provision",
         "data_role": "arn:aws:iam::333333333333:role/reports-prod-data",
+        "recovery_role": "arn:aws:iam::111111111111:role/example-recovery",
+        "prefix": "uploads/"
+      }
+    },
+    "cost-reports": {
+      "dev": {
+        "account": "222222222222",
+        "region": "us-west-2",
+        "provision_role": "arn:aws:iam::222222222222:role/example-provision",
+        "data_role": "arn:aws:iam::222222222222:role/cost-reports-dev-data",
+        "recovery_role": "arn:aws:iam::111111111111:role/example-recovery",
+        "prefix": "uploads/"
+      },
+      "prod": {
+        "account": "333333333333",
+        "region": "us-west-2",
+        "provision_role": "arn:aws:iam::333333333333:role/example-provision",
+        "data_role": "arn:aws:iam::333333333333:role/cost-reports-prod-data",
         "recovery_role": "arn:aws:iam::111111111111:role/example-recovery",
         "prefix": "uploads/"
       }
