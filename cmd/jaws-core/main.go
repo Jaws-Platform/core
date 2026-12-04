@@ -24,7 +24,7 @@ type options struct {
 	resume                                                                                  bool
 }
 
-func validate(args []string, out io.Writer) error {
+func validate(args []string, out, stderr io.Writer) error {
 	var path string
 	var projects []string
 	for i := 0; i < len(args); {
@@ -64,7 +64,9 @@ func validate(args []string, out io.Writer) error {
 	if path == "" || len(projects) == 0 {
 		return errors.New("usage: jaws-core validate --platform FILE --project FILE [FILE ...]")
 	}
-	hub, err := config.LoadPlatform(path)
+	hub, err := config.ReviewPlatform(path, func(err error) {
+		fmt.Fprintf(stderr, "contract upgrade warning: %v\n", err)
+	})
 	if err != nil {
 		return err
 	}
@@ -76,10 +78,19 @@ func validate(args []string, out io.Writer) error {
 		p := reviewed[name]
 		var summary []string
 		for _, op := range slices.Sorted(maps.Keys(p.Deployment)) {
-			summary = append(summary, "deployment "+op+" -> "+p.Deployment[op].Uses)
+			deployment := p.Deployment[op]
+			line := "deployment " + op + " -> " + deployment.Pipeline
+			if deployment.Service != "" {
+				var route []string
+				for _, stage := range hub.Pipelines[deployment.Pipeline].Stages {
+					route = append(route, stage.Target)
+				}
+				line += " (service " + deployment.Service + ", route " + strings.Join(route, " -> ") + ")"
+			}
+			summary = append(summary, line)
 		}
 		for _, op := range slices.Sorted(maps.Keys(p.Job)) {
-			summary = append(summary, "job "+op+" -> "+p.Job[op].Uses)
+			summary = append(summary, "job "+op+" -> "+p.Job[op].Pipeline)
 		}
 		for _, name := range slices.Sorted(maps.Keys(p.Resource)) {
 			summary = append(summary, "resource "+name+" -> "+p.Resource[name].Uses)
@@ -211,7 +222,7 @@ func showPreview(out io.Writer, preview site.Preview, label string, b config.Sit
 }
 
 func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
-	usage := "usage: jaws-core {validate|preview|publish|bucket} [options]"
+	usage := "usage: jaws-core {validate|preview|publish|bucket|service} [options]"
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -227,7 +238,9 @@ func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
 			fmt.Fprintln(out, "usage: jaws-core validate --platform FILE --project FILE [FILE ...]")
 			return 0
 		}
-		err = validate(args[1:], out)
+		err = validate(args[1:], out, stderr)
+	case "service":
+		err = runService(args[1:], out, stderr)
 	case "bucket":
 		err = runBucket(context.Background(), args[1:], out, stderr, openBucketProviders)
 	case "preview", "publish":

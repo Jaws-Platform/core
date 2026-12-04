@@ -52,6 +52,38 @@ For your own deployment, substitute the paths to your declarations and build and
 
 Core compares the caller-supplied URL to the enrolled URL exactly as written, including the host and full path. This comparison runs offline. The CI integration is responsible for authenticating the caller and binding its identity to the enrolled repository before granting publish credentials. Exit status 0 means the plan completed, 1 means an ownership conflict and 2 means invalid inputs or an unsupported operation. Use `make review` to validate the projects included in the pinned contract. [Public fixture](examples/docs-site) · [Contribution guide](CONTRIBUTING.md)
 
+## Preview the stage-account upgrade
+
+Before upgrading a v0.5.0 or v0.6.0 installation to named operations, run the candidate Core binary against a private copy of the existing platform checkout and a project declaration. The platform entry file loads its registries, so a review of one project checks bindings across every enrollment. This command reads local HCL. Keep its output with the platform owner because it identifies projects and physical AWS accounts.
+
+```sh
+jaws-core validate --platform platform/platform.hcl --project projects/api.hcl
+```
+
+For v0.5.0 and v0.6.0 declarations, the candidate prints upgrade warnings on standard error. Each account collision lists the physical ID and the project, environment label and account alias of every affected binding. Service routes using a custom target, backward step or terminal staging target also get a warning. With the published v0.6.0 module pin, otherwise valid v0.6.0 declarations continue to pass and existing site and bucket commands retain their behavior. With the v0.7.0 candidate pin, the review reports findings for either older version before rejecting that version for execution.
+
+Review the affected resources, grants and recovery access before editing the platform. Bind each stage to its intended dedicated account, or explicitly retire a binding after confirming it is unused. Preserve deployed data, ownership records and independent recovery access. An enrollment edit cannot transfer a workload. Re-run the review after each change. Once the matching contract and Core releases are available, update the version in a private staging copy of the platform and project declarations and validate them together before activation.
+
+The candidate enforces one stage label per physical workload account across all enrollments, including unused environments and resource-only projects. Multiple projects may use the same registered alias for the same stage, subject to their own grants. Site and bucket commands revalidate the entire platform before opening the target or provisioning backend. The contract defines the ordered service targets and their gates. Each named deployment resolves its service and pipeline from owner enrollment. A review shows the resolved service key and its ordered route. Installation must still verify the physical service identity, and release execution is pending.
+
+## Prepare a governed container service
+
+With the contract 0.7.0 candidate, `jaws-core service prepare-tooling` builds a private OpenTofu bundle from the owner's actual release enrollments. A second command, `jaws-core service verify-hosts`, checks dedicated EC2 targets against the registered workload accounts and Systems Manager. Preparation runs offline. Verification requires operator AWS access. Automated rollout will require customer-installed Beacon and the project release worker. The current candidate covers preparation and host observation. [Operator commands and fictional fixtures](examples/release-tooling/README.md)
+
+## Compare operation bindings before removing `uses`
+
+First validate the original platform and project files together with the Core build that pins their contract version (v0.5.0 or v0.6.0). This checks each project's selected pipeline against its original enrollment. Retain those revisions for recovery. Prepare a private copy of the proposed platform with the same project names and repository URLs. Bind each job or deployment by its exact kind and name. For a container service, identify the intended installed service in the owner binding.
+
+Using Core built with the proposed contract, compare that platform against the **unchanged v0.5.0 or v0.6.0 project files**. Supply each project you want reviewed.
+
+```sh
+jaws-core validate --platform proposed/platform.hcl --project previous/projects/*.hcl
+```
+
+The command reports the old selection, the owner's proposed pipeline and any service key. It identifies missing bindings, changed pipelines or operation kinds, and newly granted names. A matching pipeline label still requires owner review of its definition, route, service identity and account bindings. The comparison covers the files supplied. It exits with status 2 even when every label matches because the platform and projects declare different contract versions.
+
+Resolve unexpected differences with the owner. On a copy of each project, remove `uses` from jobs and deployments, retain delegated inputs and set the project's version to the proposed contract version. Keep `uses` on resource requests and retain v0.6.0 project name prefixes, grants and recorded physical bindings. Run `validate` again with the proposed platform and the updated project files. Only matching versions can pass validation and proceed to an operational command.
+
 ## Publish to a disposable local site
 
 Core can publish public-site files with just the CLI, an artifact and the platform and project declarations. The project selects the build directory. The platform binds that repository to its site and owned file keys. For this local exercise the operator supplies the physical target directory and the enrolled repository URL.
