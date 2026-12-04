@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0](https://github.com/Jaws-Platform/core/compare/v0.3.0...v0.4.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **contract:** consume the contract module and match full repository urls ([#16](https://github.com/Jaws-Platform/core/issues/16))
+
+### Features
+
+* **contract:** consume the contract module and match full repository urls ([#16](https://github.com/Jaws-Platform/core/issues/16)) ([5749270](https://github.com/Jaws-Platform/core/commit/5749270c0d581afdc4a0329fe0baf40668760f2b))
+
 ## [0.3.0](https://github.com/Jaws-Platform/core/compare/v0.2.0...v0.3.0) (2026-12-04)
 
 
