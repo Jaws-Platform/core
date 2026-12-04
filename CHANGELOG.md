@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/Jaws-Platform/core/compare/v0.7.0...v0.8.0) (2026-12-04)
+
+
+### Features
+
+* **cli:** support qualified private bucket registry modules ([#24](https://github.com/Jaws-Platform/core/issues/24)) ([e3d1357](https://github.com/Jaws-Platform/core/commit/e3d1357c7ee5f1462678a6b4a27694bde37d892f))
+
 ## [0.7.0](https://github.com/Jaws-Platform/core/compare/v0.6.0...v0.7.0) (2026-12-04)
 
 
