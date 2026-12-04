@@ -19,7 +19,7 @@ import (
 
 const (
 	onboardingModuleUsage    = "usage: jaws-core service onboarding-module-digest --module DIR"
-	prepareOnboardingUsage   = "usage: jaws-core service prepare-onboarding --phase bootstrap|foundation|runtime --spec FILE --module DIR --module-sha256 SHA256 --out NEW_DIR [--foundation-output FILE] [--platform FILE]"
+	prepareOnboardingUsage   = "usage: jaws-core service prepare-onboarding --phase bootstrap|foundation|runtime --spec FILE --out NEW_DIR (--tofu PATH | --module DIR --module-sha256 SHA256) [--foundation-output FILE] [--platform FILE]"
 	onboardingPreflightUsage = "usage: jaws-core service onboarding-preflight --phase bootstrap|foundation|runtime --spec FILE"
 	mirrorWorkerUsage        = "usage: jaws-core service mirror-worker --spec FILE --foundation-output FILE"
 )
@@ -65,6 +65,7 @@ func prepareToolingOnboarding(ctx context.Context, args []string, out, stderr io
 	phase := flags.String("phase", "", "bootstrap, foundation, or runtime")
 	specPath := flags.String("spec", "", "private onboarding settings JSON")
 	module := flags.String("module", "", "local source of the reviewed OpenTofu module")
+	tofu := flags.String("tofu", "", "OpenTofu executable for a pinned Registry module")
 	digest := flags.String("module-sha256", "", "exact SHA-256 of the reviewed module tree")
 	dir := flags.String("out", "", "new private directory for the prepared root")
 	foundationPath := flags.String("foundation-output", "", "runtime only: reviewed tofu output -json from the foundation root")
@@ -75,7 +76,9 @@ func prepareToolingOnboarding(ctx context.Context, args []string, out, stderr io
 		}
 		return err
 	}
-	if *specPath == "" || *module == "" || !moduleSHA256.MatchString(*digest) || *dir == "" || flags.NArg() != 0 {
+	registry := *tofu != "" && *module == "" && *digest == ""
+	local := *tofu == "" && *module != "" && moduleSHA256.MatchString(*digest)
+	if *specPath == "" || (!registry && !local) || *dir == "" || flags.NArg() != 0 {
 		return errors.New(prepareOnboardingUsage)
 	}
 	switch *phase {
@@ -94,6 +97,15 @@ func prepareToolingOnboarding(ctx context.Context, args []string, out, stderr io
 	spec, err := readOnboardingSpec(*specPath)
 	if err != nil {
 		return err
+	}
+	source := releasetooling.ModuleSource{Directory: *module, Digest: *digest}
+	if registry {
+		var cleanup func()
+		source, cleanup, err = releasetooling.ResolvePublishedModule(ctx, *phase, *tofu)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
 	}
 	var inputs map[string]any
 	var review any
@@ -115,7 +127,6 @@ func prepareToolingOnboarding(ctx context.Context, args []string, out, stderr io
 			return err
 		}
 	}
-	source := releasetooling.ModuleSource{Directory: *module, Digest: *digest}
 	if err := spec.PrepareOnboarding(ctx, *phase, *dir, source, inputs, review); err != nil {
 		return err
 	}

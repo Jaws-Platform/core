@@ -8,19 +8,16 @@ The examples use fictional bindings. Keep real operator settings, generated root
 
 Supply the enrolled AWS account and Region. Use customer AWS profiles for the bootstrap owner, foundation installer, runtime installer, the two backend writers, and the Worker mirror publisher. Use exact assumed roles. Specify the bootstrap owner in `bootstrap.bootstrap_role_arn`, the foundation, runtime and publisher ARNs in `role_arns`, and the writer role names under `bootstrap.roots`. Clear ambient AWS access keys, session tokens, profile and endpoint overrides before running Core or OpenTofu. The independent recovery principal and the writer trust are inputs to the state module. If the owner supplies `operator_roles` or `boundary_policies`, the bootstrap root creates them from the reviewed trust and policy documents. Existing roles can be bound by profile and ARN. Set `create_ecs_service_linked_role` for an account where the owner has confirmed that AWSServiceRoleForECS is absent.
 
-Use the customer-reviewed source directories for the reusable state-backend and release-tooling modules. The root copies a snapshot of the source and verifies the sorted tree SHA-256 before making the bundle visible. Keep a reviewed module digest for each release and reuse it for subsequent preparations. The preparation commands take local sources, including an unpacked and independently qualified Registry release. [OpenTofu Registry module protocol](https://opentofu.org/docs/internals/module-registry-protocol/)
+Pass `--tofu "$tofu"` to resolve the release pinned in Core. Bootstrap selects `registry.opentofu.org/jaws-platform/state-backend/aws` and foundation and runtime select `registry.opentofu.org/jaws-platform/release-tooling/aws`. Core uses OpenTofu 1.13.11 to install each exact version in a disposable directory without providers or a backend. It verifies the complete source tree against the recorded release digest, then copies the checked module into the prepared root. The private review records the Registry source, version, commit, and SHA-256. [OpenTofu Registry module protocol](https://opentofu.org/docs/internals/module-registry-protocol/)
 
-```sh
-state_sum="$(jaws-core service onboarding-module-digest --module "$state_module")"
-release_sum="$(jaws-core service onboarding-module-digest --module "$release_module")"
-```
+For local module development or offline rehearsals, use `--module DIR --module-sha256 SHA256` instead. Compute the review checksum with `jaws-core service onboarding-module-digest --module DIR`. Core verifies the local source snapshot before publishing the bundle.
 
 ## Bootstrap the backend
 
 ```sh
 umask 077
 jaws-core service prepare-onboarding --phase bootstrap \
-  --spec "$spec" --module "$state_module" --module-sha256 "$state_sum" \
+  --spec "$spec" --tofu "$tofu" \
   --out "$installation/bootstrap"
 jaws-core service onboarding-preflight --phase bootstrap --spec "$spec" \
   > "$installation/bootstrap-identity.json"
@@ -41,7 +38,7 @@ The foundation creates its own immutable regional Worker repository by default. 
 
 ```sh
 jaws-core service prepare-onboarding --phase foundation \
-  --spec "$spec" --module "$release_module" --module-sha256 "$release_sum" \
+  --spec "$spec" --tofu "$tofu" \
   --out "$installation/foundation"
 jaws-core service onboarding-preflight --phase foundation --spec "$spec" \
   > "$installation/foundation-identity.json"
@@ -63,7 +60,7 @@ jaws-core service mirror-worker --spec "$spec" \
 jaws-core service onboarding-preflight --phase runtime --spec "$spec" \
   > "$installation/runtime-identity.json"
 jaws-core service prepare-onboarding --phase runtime --spec "$spec" \
-  --module "$release_module" --module-sha256 "$release_sum" \
+  --tofu "$tofu" \
   --foundation-output "$installation/foundation-output.json" \
   --out "$installation/runtime"
 ```

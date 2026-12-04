@@ -209,6 +209,7 @@ func matchesIDs(declared any, outputs []string) bool {
 type ModuleSource struct {
 	Directory string
 	Digest    string
+	Registry  *RegistryPin
 }
 
 const bootstrapEncryption = `variable "bootstrap_passphrase" {
@@ -331,10 +332,14 @@ func (s OnboardingSpec) PrepareOnboarding(ctx context.Context, phase, dir string
 		if err := writeJSON(bundle, "main.tf.json", root); err != nil {
 			return err
 		}
-		if err := writeJSON(bundle, "onboarding-review.json", map[string]any{
+		reviewDocument := map[string]any{
 			"format": "jaws.tooling-onboarding.v1", "phase": phase, "account_id": s.AccountID, "region": s.Region,
 			"module_sha256": source.Digest, "enrollment": review,
-		}); err != nil {
+		}
+		if source.Registry != nil {
+			reviewDocument["registry_module"] = source.Registry
+		}
+		if err := writeJSON(bundle, "onboarding-review.json", reviewDocument); err != nil {
 			return err
 		}
 		return ctx.Err()

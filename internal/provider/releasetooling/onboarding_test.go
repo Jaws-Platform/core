@@ -40,7 +40,7 @@ func TestOnboardingBundleSnapshotsReviewedModule(t *testing.T) {
 	}
 	spec := testSpec()
 	out := filepath.Join(dir, "foundation")
-	source := ModuleSource{module, sum}
+	source := ModuleSource{Directory: module, Digest: sum}
 	inputs := map[string]any{"tags": map[string]any{"label": "${file(\"secret\")}", "list": []any{"%{ if true }"}}}
 	if err := spec.PrepareOnboarding(context.Background(), "foundation", out, source, inputs, nil); err != nil {
 		t.Fatal(err)
