@@ -24,11 +24,11 @@ type fakeS3 struct {
 	getErr error
 }
 
-var fixture = binding{bucket: "example-bucket", prefix: "docs/", region: "us-east-1", owner: "123456789012"}
+var fixture = Binding{Bucket: "example-bucket", Prefix: "docs/", Region: "us-east-1", Owner: "123456789012"}
 
 func (f *fakeS3) ListObjectsV2(_ context.Context, in *awss3.ListObjectsV2Input, _ ...func(*awss3.Options)) (*awss3.ListObjectsV2Output, error) {
 	f.t.Helper()
-	if aws.ToString(in.Bucket) != fixture.bucket || aws.ToString(in.Prefix) != fixture.prefix || aws.ToString(in.ExpectedBucketOwner) != fixture.owner {
+	if aws.ToString(in.Bucket) != fixture.Bucket || aws.ToString(in.Prefix) != fixture.Prefix || aws.ToString(in.ExpectedBucketOwner) != fixture.Owner {
 		f.t.Fatalf("wrong list binding: %+v", in)
 	}
 	index := len(f.tokens)
@@ -40,7 +40,7 @@ func (f *fakeS3) ListObjectsV2(_ context.Context, in *awss3.ListObjectsV2Input, 
 }
 func (f *fakeS3) GetObject(_ context.Context, in *awss3.GetObjectInput, _ ...func(*awss3.Options)) (*awss3.GetObjectOutput, error) {
 	f.t.Helper()
-	if aws.ToString(in.Bucket) != fixture.bucket || aws.ToString(in.ExpectedBucketOwner) != fixture.owner || aws.ToString(in.IfMatch) != `"multipart-etag-2"` {
+	if aws.ToString(in.Bucket) != fixture.Bucket || aws.ToString(in.ExpectedBucketOwner) != fixture.Owner || aws.ToString(in.IfMatch) != `"multipart-etag-2"` {
 		f.t.Fatalf("wrong conditional read: %+v", in)
 	}
 	f.reads = append(f.reads, aws.ToString(in.Key))
@@ -119,7 +119,7 @@ func TestOperatorBinding(t *testing.T) {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := readBinding(path, logical)
+		_, err := ReadBinding(path, logical)
 		if (err == nil) != tc.ok {
 			t.Fatalf("%s -> %s: %v", tc.old, tc.new, err)
 		}

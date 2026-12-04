@@ -26,8 +26,9 @@ type planContext struct {
 }
 
 type Request struct {
-	Repository, Deployment string
-	Binding                config.SiteBinding
+	Repository string             `json:"repository"`
+	Deployment string             `json:"deployment"`
+	Binding    config.SiteBinding `json:"binding"`
 }
 
 func (r Request) context(target Target) planContext {
@@ -138,12 +139,16 @@ func PreviewObservation(binding config.SiteBinding, build Build, observed Observ
 	if err != nil {
 		return Preview{}, err
 	}
-	for _, key := range observed.Other {
+	appendRetained(&result, hashes, observed.Other)
+	return result, nil
+}
+
+func appendRetained(result *Preview, hashes artifact.Inventory, other []string) {
+	for _, key := range other {
 		// An unowned artifact key already has a conflict row from the planner.
 		if _, ok := hashes[key]; !ok {
 			result.Changes = append(result.Changes, Change{"retain", key})
 		}
 	}
 	slices.SortFunc(result.Changes, func(a, b Change) int { return strings.Compare(a.Key, b.Key) })
-	return result, nil
 }

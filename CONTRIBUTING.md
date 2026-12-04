@@ -34,12 +34,13 @@ Core ships as one on-demand executable. Its built-in workloads have distinct res
 | `internal/config` | Decode literal HCL using the bundled schemas. Resolve onboarding, grants and typed workload bindings. |
 | `internal/workload/site` | Decide which keys may change, bind a preview to a target, reject stale evidence and verify recovery. This package defines the operations it needs from a build and a target. |
 | `internal/provider/local` | Inspect the local filesystem, identify and lock the target, verify bytes, and atomically replace or remove files. |
-| `internal/provider/s3` | Resolve an operator-supplied bucket binding and observe a site prefix with scoped reads. Return object names and owned-content digests to the site workload. |
+| `internal/provider/s3` | Verify the operator binding and bucket settings, observe owned revisions, and conditionally write new versions or delete markers. Preserve serving metadata and tags on replacements. |
+| `internal/provider/cloudfront` | Verify that the distribution serves the bound S3 origin, submit the plan’s idempotent invalidation and report its propagation status. |
 | `internal/artifact` | Validate relative file keys and compare SHA-256 inventories shared by the workload and provider. |
 
-A second site storage backend implements the site target operations. Its implementation must establish writer coordination and stale-write protection for its own storage system. A training or service-release operation belongs in a sibling workload package with its own inputs, success evidence and recovery rules. Durable orchestration belongs to the designated customer-side executor. The CLI may return a receipt and exit.
+A new site storage backend implements the site workload’s target operations. Its implementation must establish writer coordination and stale-write protection for its own storage system. A training or service-release operation belongs in a sibling workload package with its own inputs, success evidence and recovery rules. Durable orchestration belongs to the designated customer-side executor. The CLI may return a receipt and exit.
 
-`make test` checks that configuration imports neither workloads nor providers, and that workloads have no dependency on a concrete provider. The CLI tests exercise those boundaries together using the released contract and disposable directories.
+`make test` checks that configuration imports neither workloads nor providers, and that workloads have no dependency on a concrete provider. CLI tests exercise those boundaries together using the released contract, disposable directories and simulated AWS endpoints. For S3 changes, exercise stale previews, conditional write failures, interrupted publication and cache refresh after a lost response. The standard suite runs locally with test credentials.
 
 ## Commits
 

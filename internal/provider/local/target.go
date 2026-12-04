@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"github.com/Jaws-Platform/core/internal/artifact"
@@ -23,7 +22,34 @@ func realPath(path string) (string, error) {
 }
 
 func within(file, dir string) bool {
-	return file == dir || strings.HasPrefix(file, dir+string(filepath.Separator))
+	relative, err := filepath.Rel(dir, file)
+	return err == nil && filepath.IsLocal(relative)
+}
+
+// CheckPlanLocation keeps a trusted operator record outside all content trees.
+func CheckPlanLocation(planPath string, trees ...string) error {
+	parent, err := realPath(filepath.Dir(planPath))
+	if err != nil {
+		return err
+	}
+	receipt := filepath.Join(parent, filepath.Base(planPath))
+	if info, err := os.Lstat(receipt); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("plan must be a regular file")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, dir := range trees {
+		resolved, err := realPath(dir)
+		if err != nil {
+			return err
+		}
+		if within(receipt, resolved) {
+			return fmt.Errorf("keep the plan outside the target and artifact")
+		}
+	}
+	return nil
 }
 
 func OpenTarget(targetPath, artifactPath, planPath string, publish bool) (site.Target, error) {
@@ -38,20 +64,8 @@ func OpenTarget(targetPath, artifactPath, planPath string, publish bool) (site.T
 	if target == filepath.Dir(target) || within(artifact, target) || within(target, artifact) {
 		return nil, fmt.Errorf("choose separate artifact and local target directories")
 	}
-	parent, err := realPath(filepath.Dir(planPath))
-	if err != nil {
+	if err := CheckPlanLocation(planPath, target, artifact); err != nil {
 		return nil, err
-	}
-	receipt := filepath.Join(parent, filepath.Base(planPath))
-	if info, err := os.Lstat(receipt); err == nil {
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("plan must be a regular file")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	if within(receipt, target) || within(receipt, artifact) {
-		return nil, fmt.Errorf("keep the plan outside the target and artifact")
 	}
 	f, err := openAt(unix.AT_FDCWD, target, true)
 	if err != nil {

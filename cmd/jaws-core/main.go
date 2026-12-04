@@ -2,7 +2,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/Jaws-Platform/core/internal/config"
 	"github.com/Jaws-Platform/core/internal/provider/local"
-	"github.com/Jaws-Platform/core/internal/provider/s3"
 	"github.com/Jaws-Platform/core/internal/workload/site"
 )
 
@@ -101,9 +99,9 @@ func siteOptions(command string, args []string, stderr io.Writer) (options, erro
 	f.StringVar(&o.deployment, "workflow", "", "alias for --deployment")
 	f.StringVar(&o.artifact, "artifact", "", "build artifact root")
 	f.StringVar(&o.target, "target", "", "existing local site directory")
-	f.StringVar(&o.plan, "plan", "", "reviewed local plan file")
+	f.StringVar(&o.plan, "plan", "", "reviewed plan file in the operator workspace")
+	f.StringVar(&o.s3Binding, "s3-binding", "", "operator-owned S3 site binding")
 	if command == "preview" {
-		f.StringVar(&o.s3Binding, "s3-binding", "", "operator-owned S3 site binding for a read-only preview")
 		f.StringVar(&o.inventory, "inventory", "", "destination inventory JSON")
 	} else {
 		f.BoolVar(&o.resume, "resume", false, "resume this reviewed plan")
@@ -117,22 +115,20 @@ func siteOptions(command string, args []string, stderr io.Writer) (options, erro
 	if o.platform == "" || o.project == "" || o.repository == "" || o.deployment == "" || o.artifact == "" {
 		return o, errors.New("supply --platform, --project, --repository, --deployment and --artifact")
 	}
-	if (o.target == "") != (o.plan == "") {
-		return o, errors.New("--target and --plan must be supplied together")
-	}
-	if command == "publish" && o.target == "" {
-		return o, errors.New("publish requires --target and --plan")
-	}
-	if command == "preview" {
-		sources := 0
-		for _, v := range []string{o.target, o.inventory, o.s3Binding} {
-			if v != "" {
-				sources++
-			}
+	sources := 0
+	for _, source := range []string{o.target, o.inventory, o.s3Binding} {
+		if source != "" {
+			sources++
 		}
-		if sources != 1 {
-			return o, errors.New("preview requires one of --inventory, --target with --plan, or --s3-binding")
-		}
+	}
+	if sources != 1 {
+		return o, errors.New("select exactly one destination with --inventory, --target or --s3-binding")
+	}
+	if o.inventory != "" && o.plan != "" {
+		return o, errors.New("inventory previews cannot save a publish plan")
+	}
+	if (o.target != "" || command == "publish") && o.plan == "" {
+		return o, errors.New("supply --plan for this destination and operation")
 	}
 	return o, nil
 }
@@ -155,6 +151,9 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 		return 2, err
 	}
 	defer build.Close()
+	if o.s3Binding != "" {
+		return runS3(command, o, b, build, out)
+	}
 	var preview site.Preview
 	location := ""
 	if o.target != "" {
@@ -178,17 +177,6 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 			return 2, err
 		}
 		preview = result
-	} else if o.s3Binding != "" {
-		observed, s3Location, err := s3.Observe(context.Background(), o.s3Binding, b)
-		if err != nil {
-			return 2, err
-		}
-		location = s3Location
-		result, err := site.PreviewObservation(b, build, observed)
-		if err != nil {
-			return 2, err
-		}
-		preview = result
 	} else {
 		result, err := site.PreviewInventory(b, build, o.inventory)
 		if err != nil {
@@ -196,11 +184,11 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 		}
 		preview = result
 	}
-	label := "Local"
-	if o.s3Binding != "" {
-		label = "S3"
-	}
-	fmt.Fprintf(out, "%s preview of %s/%s at %s (%s)", label, b.Project, o.deployment, b.URL, b.Site)
+	return showPreview(out, preview, "Local", b, o.deployment, location)
+}
+
+func showPreview(out io.Writer, preview site.Preview, label string, b config.SiteBinding, deployment, location string) (int, error) {
+	fmt.Fprintf(out, "%s preview of %s/%s at %s (%s)", label, b.Project, deployment, b.URL, b.Site)
 	if location != "" {
 		fmt.Fprintf(out, " in %s", location)
 	}
