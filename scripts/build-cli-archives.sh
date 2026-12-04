@@ -10,7 +10,9 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
 fixture="$stage/examples/docs-site"
-contract_examples=$(go list -m -f '{{.Dir}}/examples' github.com/Jaws-Platform/contract)
+contract=github.com/Jaws-Platform/contract
+go mod download "$contract"
+contract_examples=$(go list -m -f '{{.Dir}}/examples' "$contract")
 mkdir -p "$fixture/project"
 cp -R "$contract_examples/platform" examples/docs-site/artifact examples/docs-site/inventory.json "$fixture/"
 cp "$contract_examples/projects/docs.hcl" "$fixture/project/docs.hcl"
