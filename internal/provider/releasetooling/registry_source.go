@@ -84,7 +84,11 @@ func downloadPublishedModule(ctx context.Context, binary, dir string, pin Regist
 				cmd.Env = append(cmd.Env, entry)
 			}
 		}
-		cmd.Env = append(cmd.Env, "AWS_EC2_METADATA_DISABLED=true", "TF_IN_AUTOMATION=1", "TF_CLI_CONFIG_FILE="+os.DevNull)
+		cmd.Env = append(cmd.Env,
+			"AWS_CONFIG_FILE="+os.DevNull, "AWS_SHARED_CREDENTIALS_FILE="+os.DevNull, "AWS_EC2_METADATA_DISABLED=true",
+			"TF_IN_AUTOMATION=1", "TF_CLI_CONFIG_FILE="+os.DevNull,
+			"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
+		)
 		return cmd
 	}
 	info, err := run("version", "-json").Output()

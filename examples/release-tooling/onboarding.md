@@ -25,7 +25,7 @@ jaws-core service onboarding-preflight --phase bootstrap --spec "$spec" \
 
 The owner supplies `TF_VAR_bootstrap_passphrase` from protected custody to initialize, inspect, plan or apply the bootstrap root. Core configures OpenTofu to enforce encryption for local bootstrap state and saved plans. Retain the encrypted bootstrap state and its recovery material independently. Verify S3 controls and exact-version recovery before applying the remote roots.
 
-Use OpenTofu 1.13.11 in each prepared root. Initialize with `tofu init -input=false -lockfile=readonly`, validate, save a plan with `tofu plan -out=reviewed.tfplan`, and inspect `tofu show reviewed.tfplan`. Record its SHA-256 with the owner review. Apply that same saved plan from the authoritative root after rechecking the identity and hash. Resolve uncertain results against its state before retrying. Keep the default workspace. Review the resulting state and lock release, then check for a no-change plan.
+Use OpenTofu 1.13.11 in each prepared root. Before plan and apply, compare `jaws-core service onboarding-module-digest --module ./module` with `module_sha256` in `onboarding-review.json`. Initialize with `tofu init -input=false -lockfile=readonly`, validate, save a plan with `tofu plan -out=reviewed.tfplan`, and inspect `tofu show reviewed.tfplan`. Record the plan SHA-256 with the owner review. Apply that same saved plan from the authoritative root after rechecking the identity and hashes. Resolve uncertain results against its state before retrying. Keep the default workspace. Review the resulting state and lock release, then check for a no-change plan.
 
 ## Verify or provision egress and the worker registry
 
