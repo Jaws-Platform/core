@@ -1,0 +1,88 @@
+name: Verify public Homebrew package
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Core release tag pinned by the public tap (for example v0.10.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag }}
+  FORMULA: jaws-platform/tap/jaws-core
+
+jobs:
+  macos:
+    name: Verify a clean install (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: Install from the public tap and exercise the bundled fixture
+        run: |
+          if command -v jaws || command -v jaws-core; then
+            echo 'Expected a runner without either CLI' >&2
+            exit 1
+          fi
+          brew install jaws-platform/tap/jaws-core
+          brew list --versions "$FORMULA" | grep -Fx "jaws-core ${TAG#v}"
+          git -C "$(brew --repository jaws-platform/tap)" rev-parse HEAD
+          pkg=$(brew --prefix "$FORMULA")
+          bash scripts/verify-cli.sh "$pkg/bin" "$pkg/share/jaws-core/examples/docs-site"
+
+  migration:
+    name: Verify explicit V1 switch and rollback (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Install V1 v0.99.0 and verify both PATH transitions
+        run: |
+          python -m venv "$RUNNER_TEMP/jaws-v1"
+          "$RUNNER_TEMP/jaws-v1/bin/pip" install \
+            'https://github.com/Jaws-Platform/jaws/archive/d786f22c5432e73da7efcce5051bca558cdcbeed.tar.gz'
+          export PATH="$RUNNER_TEMP/jaws-v1/bin:$PATH"
+          before_path=$PATH
+          v1=$(command -v jaws)
+          test "$v1" = "$RUNNER_TEMP/jaws-v1/bin/jaws"
+          jaws --help > "$RUNNER_TEMP/v1-before"
+          printf 'Before V2 install: %s\n' "$v1"
+
+          brew install jaws-platform/tap/jaws-core
+          brew list --versions "$FORMULA" | grep -Fx "jaws-core ${TAG#v}"
+          git -C "$(brew --repository jaws-platform/tap)" rev-parse HEAD
+          hash -r
+          test "$(command -v jaws)" = "$v1"
+          test ! -e "$(brew --prefix)/bin/jaws"
+          jaws --help > "$RUNNER_TEMP/v1-after"
+          cmp "$RUNNER_TEMP/v1-before" "$RUNNER_TEMP/v1-after"
+          printf 'After V2 install: %s (help unchanged)\n' "$(command -v jaws)"
+
+          v2_bin="$(brew --prefix "$FORMULA")/bin"
+          export PATH="$v2_bin:$before_path"
+          hash -r
+          test "$(command -v jaws)" = "$v2_bin/jaws"
+          printf 'After explicit switch: %s\n' "$(command -v jaws)"
+          jaws --help > "$RUNNER_TEMP/v2-help"
+          grep '^  core ' "$RUNNER_TEMP/v2-help"
+          grep '^  beacon ' "$RUNNER_TEMP/v2-help"
+
+          export PATH="$before_path"
+          hash -r
+          test "$(command -v jaws)" = "$v1"
+          jaws --help > "$RUNNER_TEMP/v1-restored"
+          cmp "$RUNNER_TEMP/v1-before" "$RUNNER_TEMP/v1-restored"
+          printf 'After rollback: %s (help unchanged)\n' "$(command -v jaws)"

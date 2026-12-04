@@ -8,7 +8,76 @@
 
 JAWS Core validates platform and project HCL declarations against the pinned JAWS contract. It previews and applies governed requests for private buckets and publishes site changes to a local directory or a bound S3 origin with CloudFront. For container services, it resolves the enrolled route, prepares the Tooling installation and checks dedicated workload hosts.
 
+## Install the CLI
+
+Release archives support ARM64 (including Apple Silicon) and x86-64 (Intel/AMD, named `amd64` in the archives) on macOS and Linux. The [public Homebrew tap](https://github.com/Jaws-Platform/homebrew-tap) packages both macOS builds. The preview below runs with the installed binary and local files.
+
+### macOS with Homebrew
+
+```sh
+brew install jaws-platform/tap/jaws-core
+pkg=$(brew --prefix jaws-platform/tap/jaws-core)
+```
+
+The package installs into its own keg. Run `"$pkg/bin/jaws" --help` to try V2 directly. To make `jaws` and `jaws-core` available by name in the current shell, explicitly put the keg on `PATH`. In Bash or Zsh:
+
+```sh
+previous_jaws_path=$PATH
+export PATH="$pkg/bin:$PATH"
+hash -r
+command -v jaws
+jaws --help
+fixture="$pkg/share/jaws-core/examples/docs-site"
+```
+
+JAWS V1 users can run `command -v jaws` before and after installation to confirm that it still resolves to V1. The explicit `PATH` change above selects V2 in this shell. To return to V1, open a new shell or run the following in the switched shell:
+
+```sh
+export PATH="$previous_jaws_path"
+hash -r
+command -v jaws
+```
+
+Use the absolute path `"$pkg/bin/jaws-core"` for V2 scripts that need to keep the V1 `jaws` on `PATH`. Both V2 invocations use the same Core arguments, output and exit status.
+
+### Linux with a pinned archive
+
+Use a specific version and the archive matching the runner's CPU. `uname -m` reports `x86_64` for `amd64` or `aarch64` for `arm64`.
+
+```sh
+tag=v0.10.0
+arch=amd64
+archive="jaws-core-${tag}-linux-${arch}.tar.gz"
+base="https://github.com/Jaws-Platform/core/releases/download/$tag"
+work=$(mktemp -d)
+cd "$work"
+curl -fsSLO "$base/SHA256SUMS"
+curl -fsSLO "$base/$archive"
+awk -v name="$archive" '$2 == name' SHA256SUMS | sha256sum --check --strict && tar -xzf "$archive"
+```
+
+After verification and extraction succeed, run `./jaws --help` or explicitly prepend the extracted directory to `PATH` for the commands below. The release also includes `darwin-amd64` and `darwin-arm64` archives for direct macOS installation. To verify either macOS archive before extraction, use `shasum -a 256 -c` in place of `sha256sum --check --strict`.
+
+```sh
+export PATH="$work:$PATH"
+fixture="$work/examples/docs-site"
+```
+
 ## Run a preview
+
+With `jaws` on `PATH` and `fixture` set as above, run the bundled generic local preview without Go, Docker or AWS credentials:
+
+```sh
+jaws --help
+jaws core preview \
+  --platform "$fixture/platform/platform.hcl" --project "$fixture/project/docs.hcl" \
+  --repository https://github.com/example-org/product-docs --deployment publish \
+  --artifact "$fixture/artifact" --inventory "$fixture/inventory.json"
+```
+
+Core reads the example HCL, artifact and inventory. It reports `add` for `assets/site.css`, `overwrite` for `index.html`, and `retain` for `retained/notes.txt` with exit status 0. The release bundles the generic platform and docs project from the pinned contract with the Core preview files. Run `jaws core validate` with the same platform and project paths to review their declared operations.
+
+### Develop from source
 
 From a clean checkout with Git, Make and Go 1.25 or newer on macOS or Linux, run:
 
@@ -51,6 +120,17 @@ For your own deployment, substitute the paths to your declarations and build and
 ```
 
 Core compares the caller-supplied URL to the enrolled URL exactly as written, including the host and full path. This comparison runs offline. The CI integration is responsible for authenticating the caller and binding its identity to the enrolled repository before granting publish credentials. Exit status 0 means the plan completed, 1 means an ownership conflict and 2 means invalid inputs or an unsupported operation. Use `make review` to validate the projects included in the pinned contract. [Public fixture](examples/docs-site) · [Contribution guide](CONTRIBUTING.md)
+
+## Check a deployed Beacon
+
+Customer operators can inspect the installed Beacon ECS service using the service ARN from their Tooling account. Use the AWS SDK credential chain with a role that allows only `ecs:DescribeServices` on that service ARN for this operation. The ARN selects the region and cluster.
+
+```sh
+AWS_PROFILE=tooling-readonly jaws beacon status \
+  --service-arn arn:aws:ecs:us-east-2:111122223333:service/platform-operations/release-scheduler
+```
+
+The command reports the ECS service status, desired, running and pending task counts, and task definition. Exit status 0 means the service lookup succeeded. Exit status 2 means invalid input or a failed lookup. Release and worker health require their own checks. [AWS ECS permissions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_ecs.html)
 
 ## Preview the stage-account upgrade
 
