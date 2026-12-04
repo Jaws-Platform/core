@@ -45,7 +45,7 @@ Use the absolute path `"$pkg/bin/jaws-core"` for V2 scripts that need to keep th
 Use a specific version and the archive matching the runner's CPU. `uname -m` reports `x86_64` for `amd64` or `aarch64` for `arm64`.
 
 ```sh
-tag=v0.10.0
+tag=v0.10.1
 arch=amd64
 archive="jaws-core-${tag}-linux-${arch}.tar.gz"
 base="https://github.com/Jaws-Platform/core/releases/download/$tag"
