@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0](https://github.com/Jaws-Platform/core/compare/v0.5.0...v0.6.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** use reviewed project names for new private buckets ([#20](https://github.com/Jaws-Platform/core/issues/20))
+
+### Features
+
+* **cli:** use reviewed project names for new private buckets ([#20](https://github.com/Jaws-Platform/core/issues/20)) ([dbba3a3](https://github.com/Jaws-Platform/core/commit/dbba3a30a39543095628171c14df3ebd978e57c3))
+
 ## [0.5.0](https://github.com/Jaws-Platform/core/compare/v0.4.0...v0.5.0) (2026-12-04)
 
 
