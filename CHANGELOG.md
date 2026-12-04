@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0](https://github.com/Jaws-Platform/core/compare/v0.4.0...v0.5.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** provision governed private buckets for enrolled projects
+
+### Features
+
+* **cli:** provision governed private buckets for enrolled projects ([a510b0f](https://github.com/Jaws-Platform/core/commit/a510b0f67c327b37a7a23cb0c9e1f085daef7e20))
+
 ## [0.4.0](https://github.com/Jaws-Platform/core/compare/v0.3.0...v0.4.0) (2026-12-04)
 
 
