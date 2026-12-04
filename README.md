@@ -17,7 +17,7 @@ make demo
 make review test
 ```
 
-Core embeds the platform and project schemas from JAWS contract v0.5.0, release commit `9f1c8b65ff1a3ed508948c10c858d53858e603b9`. Go verifies the module against `go.sum` when building Core. HCL validation and local site previews can run offline after the build. [Module pin](go.mod) · [Contract release](https://github.com/Jaws-Platform/contract/tree/v0.5.0)
+Core embeds the platform and project schemas from JAWS contract v0.6.0, release commit `9e0b5a5a4495c7cddd5799da3622315914ea219a`. Go verifies the module against `go.sum` when building Core. HCL validation and local site previews can run offline after the build. [Module pin](go.mod) · [Contract release](https://github.com/Jaws-Platform/contract/releases/tag/v0.6.0)
 
 To build and test Core directly from the checkout, run `go build -o ./bin/jaws-core ./cmd/jaws-core` and `go test ./...`. When upgrading from Core v0.1.0, replace `python -m jaws_core` with the compiled executable.
 
