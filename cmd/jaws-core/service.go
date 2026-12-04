@@ -27,13 +27,29 @@ func runService(args []string, out, stderr io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Fprintln(out, prepareUsage)
 		fmt.Fprintln(out, verifyHostsUsage)
+		fmt.Fprintln(out, onboardingModuleUsage)
+		fmt.Fprintln(out, prepareOnboardingUsage)
+		fmt.Fprintln(out, onboardingPreflightUsage)
+		fmt.Fprintln(out, mirrorWorkerUsage)
 		return nil
 	}
-	if len(args) > 0 && args[0] == "verify-hosts" {
-		return verifyServiceHosts(context.Background(), args[1:], out)
+	if len(args) > 0 {
+		ctx := context.Background()
+		switch args[0] {
+		case "verify-hosts":
+			return verifyServiceHosts(ctx, args[1:], out)
+		case "onboarding-module-digest":
+			return onboardingModuleDigest(args[1:], out, stderr)
+		case "prepare-onboarding":
+			return prepareToolingOnboarding(ctx, args[1:], out, stderr, releasetooling.OnboardingSpec.VerifyWorkerMirror)
+		case "onboarding-preflight":
+			return preflightToolingOnboarding(ctx, args[1:], out, stderr, releasetooling.OnboardingSpec.Preflight)
+		case "mirror-worker":
+			return mirrorToolingWorker(ctx, args[1:], out, stderr, releasetooling.OnboardingSpec.EnsureWorkerMirror)
+		}
 	}
 	if len(args) < 1 || args[0] != "prepare-tooling" {
-		return errors.New(prepareUsage + "\n" + verifyHostsUsage)
+		return errors.New(strings.Join([]string{prepareUsage, verifyHostsUsage, onboardingModuleUsage, prepareOnboardingUsage, onboardingPreflightUsage, mirrorWorkerUsage}, "\n"))
 	}
 	flags := flag.NewFlagSet("service prepare-tooling", flag.ContinueOnError)
 	flags.SetOutput(stderr)
