@@ -12,35 +12,35 @@ import (
 
 type ownership struct {
 	keys []string
-	// Glob matches can replace or remove recorded bytes. An empty digest only permits creation.
-	globBefore artifact.Inventory
+	// An owned path can replace or remove recorded bytes. An empty digest permits creation.
+	pathBefore artifact.Inventory
 }
 
-func (r Request) ownership(build artifact.Inventory) (ownership, error) {
-	if len(r.Binding.Globs) == 0 {
+func (r Request) ownership(build, previous artifact.Inventory) (ownership, error) {
+	if len(r.Binding.Paths) == 0 {
 		return ownership{keys: r.Binding.Owned}, nil
 	}
 	if len(build) == 0 {
-		return ownership{}, fmt.Errorf("wildcard ownership requires a nonempty artifact")
+		return ownership{}, fmt.Errorf("owned_paths requires a nonempty artifact")
 	}
 	keys := make(map[string]bool, len(r.Binding.Owned))
 	for _, key := range r.Binding.Owned {
 		keys[key] = true
 	}
-	globBefore := artifact.Inventory{}
-	for _, key := range artifact.Keys(build, r.Previous) {
+	pathBefore := artifact.Inventory{}
+	for _, key := range artifact.Keys(build, previous) {
 		if keys[key] {
 			continue
 		}
-		for _, pattern := range r.Binding.Globs {
+		for _, pattern := range r.Binding.Paths {
 			if matchGlob(pattern, key) {
 				keys[key] = true
-				globBefore[key] = r.Previous[key]
+				pathBefore[key] = previous[key]
 				break
 			}
 		}
 	}
-	return ownership{keys: slices.Sorted(maps.Keys(keys)), globBefore: globBefore}, nil
+	return ownership{keys: slices.Sorted(maps.Keys(keys)), pathBefore: pathBefore}, nil
 }
 
 // Track which key prefixes match the pattern so far. A whole ** segment can

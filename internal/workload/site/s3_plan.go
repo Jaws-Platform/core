@@ -51,6 +51,7 @@ type s3Plan struct {
 	Destination S3Destination      `json:"destination"`
 	Before      S3Snapshot         `json:"before"`
 	Build       artifact.Inventory `json:"build"`
+	Ownership   *ownershipReview   `json:"ownership,omitempty"`
 }
 
 const s3PlanFormat = "jaws-site-s3/v1"
@@ -93,8 +94,12 @@ func (s S3Snapshot) check(owned []string) error {
 }
 
 // PlanS3 records a reviewed write plan only for an authorized, conflict-free build.
-func PlanS3(ctx context.Context, req Request, build Build, dest S3Destination, remote S3Observer, path string) (Preview, error) {
-	hashes, scope, err := previewBuild(req, build)
+func PlanS3(ctx context.Context, req Request, build Build, dest S3Destination, remote S3Observer, tracked *Ownership, path string) (Preview, error) {
+	review, err := tracked.review(ctx, req)
+	if err != nil {
+		return Preview{}, err
+	}
+	hashes, scope, err := previewBuild(req, build, review)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -114,6 +119,6 @@ func PlanS3(ctx context.Context, req Request, build Build, dest S3Destination, r
 	if _, err := rand.Read(id[:]); err != nil {
 		return Preview{}, err
 	}
-	record := s3Plan{Format: s3PlanFormat, ID: hex.EncodeToString(id[:]), Request: req, Destination: dest, Before: before, Build: hashes}
+	record := s3Plan{Format: s3PlanFormat, ID: hex.EncodeToString(id[:]), Request: req, Destination: dest, Before: before, Build: hashes, Ownership: review}
 	return result, writePlan(path, record)
 }

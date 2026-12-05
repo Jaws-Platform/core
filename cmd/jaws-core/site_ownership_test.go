@@ -5,36 +5,47 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestWildcardSitePublication(t *testing.T) {
+func TestSitePublicationManagesOwnershipAutomatically(t *testing.T) {
 	f := newFixture(t)
 	registry := filepath.Join(filepath.Dir(f.platform), "registries", "sites.hcl")
-	first := filepath.Join(f.root, "first-ownership.json")
-	checkCLI(t, 0, f.local("preview"))
-	checkCLI(t, 0, f.local("publish", "--write-manifest", first), "2 file(s) changed")
+	const exact = `owned_files = ["index.html", "assets/site.css"]`
+	const paths = `owned_paths = ["**"]`
+	replace(t, registry, exact, paths)
 
-	replace(t, registry, `owned_files = ["index.html", "assets/site.css"]`, `owned_globs = ["**"]`)
+	checkCLI(t, 1, f.local("preview"), "conflict\tindex.html", "retain\tnotes.txt")
+	if _, err := os.Stat(f.plan); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected plan after a conflict: %v", err)
+	}
+
+	// The old exact grant can seed the protected state before the owner switches.
+	replace(t, registry, paths, paths+"\n  "+exact)
+	checkCLI(t, 0, f.local("preview"))
+	stateFiles, err := filepath.Glob(filepath.Join(f.root, ".jaws-ownership-*.json"))
+	must(t, err)
+	if len(stateFiles) != 0 {
+		t.Fatal("preview wrote an ownership record")
+	}
+	checkCLI(t, 0, f.local("publish"), "2 file(s) changed")
+	replace(t, registry, "\n  "+exact, "")
+
 	nested := "assets/generated/site.abc123.css"
 	must(t, os.Remove(filepath.Join(f.artifact, "site/assets/site.css")))
 	must(t, os.MkdirAll(filepath.Dir(filepath.Join(f.artifact, "site", nested)), 0755))
 	write(t, filepath.Join(f.artifact, "site", nested), "new stylesheet")
 	write(t, filepath.Join(f.artifact, "site/index.html"), "new page")
 	f.plan = filepath.Join(f.root, "second-plan.json")
-	next := filepath.Join(f.root, "second-ownership.json")
-	checkCLI(t, 1, f.local("preview"), "conflict\tindex.html", "retain\tnotes.txt")
-	_, err := os.Stat(f.plan)
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("unexpected plan after a conflict: %v", err)
-	}
-	checkCLI(t, 0, f.local("preview", "--previous-manifest", first),
+	other := f
+	other.plan = filepath.Join(f.root, "other-plan.json")
+	checkCLI(t, 0, f.local("preview"),
 		"add\t"+nested, "remove\tassets/site.css", "overwrite\tindex.html", "retain\tnotes.txt")
-	checkCLI(t, 2, f.local("publish", "--previous-manifest", first), "supply --write-manifest")
-	checkCLI(t, 2, f.local("publish", "--previous-manifest", first, "--write-manifest", first), "separate file")
-	checkCLI(t, 2, f.local("publish", "--write-manifest", next), "previous ownership")
-	checkCLI(t, 0, f.local("publish", "--previous-manifest", first, "--write-manifest", next), "3 file(s) changed")
-	checkCLI(t, 0, f.local("publish", "--previous-manifest", first, "--write-manifest", next, "--resume"), "0 file(s) changed")
+	checkCLI(t, 0, other.local("preview"))
+	checkCLI(t, 0, f.local("publish"), "3 file(s) changed")
+	checkCLI(t, 2, other.local("publish"), "ownership record changed since preview")
+	checkCLI(t, 0, f.local("publish", "--resume"), "0 file(s) changed")
 
 	if read(t, filepath.Join(f.target, nested)) != "new stylesheet" ||
 		read(t, filepath.Join(f.target, "notes.txt")) != "operator\x00notes\n" {
@@ -43,29 +54,39 @@ func TestWildcardSitePublication(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.target, "assets/site.css")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("obsolete stylesheet was not removed: %v", err)
 	}
-	var manifest struct{ Files map[string]string }
-	must(t, json.Unmarshal([]byte(read(t, next)), &manifest))
-	if len(manifest.Files) != 2 || manifest.Files[nested] == "" || manifest.Files["index.html"] == "" {
-		t.Fatalf("unexpected ownership manifest: %+v", manifest.Files)
+	stateFiles, err = filepath.Glob(filepath.Join(f.root, ".jaws-ownership-*.json"))
+	must(t, err)
+	if len(stateFiles) != 1 {
+		t.Fatalf("expected one protected local ownership record, got %v", stateFiles)
 	}
-	other := filepath.Join(f.root, "other-site")
-	must(t, os.Mkdir(other, 0755))
-	checkCLI(t, 2, f.args("preview", "--target", other, "--plan", f.root+"/other.json", "--previous-manifest", next), "different destination")
+	var saved struct{ Files map[string]string }
+	must(t, json.Unmarshal([]byte(read(t, stateFiles[0])), &saved))
+	if len(saved.Files) != 2 || saved.Files[nested] == "" || saved.Files["index.html"] == "" {
+		t.Fatalf("unexpected ownership record: %+v", saved.Files)
+	}
 
-	f.plan = filepath.Join(f.root, "drift-plan.json")
 	write(t, filepath.Join(f.target, nested), "externally replaced")
-	checkCLI(t, 1, f.local("preview", "--previous-manifest", next), "conflict\t"+nested)
-	_, err = os.Stat(f.plan)
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("unexpected plan after drift: %v", err)
-	}
+	checkCLI(t, 2, f.local("publish", "--resume"), nested)
+	f.plan = filepath.Join(f.root, "drift-plan.json")
+	checkCLI(t, 1, f.local("preview"), "conflict\t"+nested)
 }
 
-func TestWildcardSiteRejectsAnEmptyBuild(t *testing.T) {
+func TestOwnedPathsRejectAnEmptyBuild(t *testing.T) {
 	f := newFixture(t)
 	registry := filepath.Join(filepath.Dir(f.platform), "registries", "sites.hcl")
-	replace(t, registry, `owned_files = ["index.html", "assets/site.css"]`, `owned_globs = ["**"]`)
+	replace(t, registry, `owned_files = ["index.html", "assets/site.css"]`, `owned_paths = ["**"]`)
 	must(t, os.Remove(filepath.Join(f.artifact, "site/index.html")))
 	must(t, os.Remove(filepath.Join(f.artifact, "site/assets/site.css")))
-	checkCLI(t, 2, f.local("preview"), "wildcard ownership requires a nonempty artifact")
+	checkCLI(t, 2, f.local("preview"), "owned_paths requires a nonempty artifact")
+}
+
+func TestSiteCommandsKeepManifestOptionsInternal(t *testing.T) {
+	for _, command := range []string{"preview", "publish"} {
+		help := checkCLI(t, 0, []string{command, "--help"}, "-plan")
+		for _, flag := range []string{"previous-manifest", "write-manifest"} {
+			if strings.Contains(help, flag) {
+				t.Errorf("%s exposes a manifest flag %q", command, flag)
+			}
+		}
+	}
 }

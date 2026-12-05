@@ -15,34 +15,40 @@ import (
 func runS3(command string, o options, req site.Request, build site.Build, out io.Writer) (int, error) {
 	ctx := context.Background()
 	logical := req.Binding
-	dest, err := s3.ReadBinding(o.s3Binding, logical)
+	binding, err := s3.ReadBinding(o.s3Binding, logical)
 	if err != nil {
 		return 2, err
 	}
-	ownerTarget := site.OwnershipTarget{S3: &dest}
-	req.Previous, err = site.ReadOwnershipManifest(o.previousManifest, req, ownerTarget)
+	dest := binding.Destination
+	if o.plan != "" {
+		if err := local.CheckRecordLocation(o.plan, "plan", o.artifact); err != nil {
+			return 2, err
+		}
+		if dest.DistributionID == "" {
+			return 2, fmt.Errorf("a reviewed S3 publish plan requires distribution_id in the operator binding")
+		}
+	}
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(dest.Region))
 	if err != nil {
 		return 2, err
+	}
+	var tracked *site.Ownership
+	if binding.Ownership != nil {
+		store, err := s3.OpenOwnershipStore(ctx, cfg, *binding.Ownership)
+		if err != nil {
+			return 2, err
+		}
+		tracked = &site.Ownership{Store: store, Target: site.OwnershipTarget{S3: &dest}}
 	}
 	location := "s3://" + dest.Bucket + "/" + dest.Prefix
 	if o.plan == "" {
-		preview, err := site.PreviewObservation(req, build, func(keys []string) (site.Observation, error) {
-			return s3.Observe(ctx, dest, keys)
+		preview, err := site.PreviewObservation(ctx, req, build, tracked, func(keys []string) (site.Observation, error) {
+			return s3.Observe(ctx, cfg, dest, keys)
 		})
 		if err != nil {
 			return 2, err
 		}
 		return showPreview(out, preview, "S3", logical, o.deployment, location)
-	}
-	if err := local.CheckRecordLocation(o.plan, "plan", o.artifact); err != nil {
-		return 2, err
-	}
-	if dest.DistributionID == "" {
-		return 2, fmt.Errorf("a reviewed S3 publish plan requires distribution_id in the operator binding")
-	}
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(dest.Region))
-	if err != nil {
-		return 2, err
 	}
 	dist, err := cloudfront.Verify(ctx, cfg, cloudfront.Binding{DistributionID: dest.DistributionID, ExpectedOwner: dest.Owner, URL: logical.URL, Bucket: dest.Bucket, Prefix: dest.Prefix, Region: dest.Region})
 	if err != nil {
@@ -50,13 +56,13 @@ func runS3(command string, o options, req site.Request, build site.Build, out io
 	}
 	target := s3.NewTarget(cfg, dest)
 	if command == "preview" {
-		preview, err := site.PlanS3(ctx, req, build, dest, target, o.plan)
+		preview, err := site.PlanS3(ctx, req, build, dest, target, tracked, o.plan)
 		if err != nil {
 			return 2, err
 		}
 		return showPreview(out, preview, "S3", logical, o.deployment, location)
 	}
-	result, err := site.PublishS3(ctx, req, build, dest, target, o.plan, o.resume)
+	result, err := site.PublishS3(ctx, req, build, dest, target, tracked, o.plan, o.resume)
 	if err != nil {
 		return 2, err
 	}
@@ -68,7 +74,7 @@ func runS3(command string, o options, req site.Request, build site.Build, out io
 		}
 		fmt.Fprintf(out, "CloudFront distribution %s, invalidation %s: %s\n", dest.DistributionID, refresh.ID, refresh.Status)
 	}
-	if err := writeOwnershipManifest(o, req, ownerTarget, result.Publication); err != nil {
+	if err := result.RecordOwnership(ctx); err != nil {
 		return 2, err
 	}
 	return 0, nil

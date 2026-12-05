@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 
@@ -20,11 +19,7 @@ type reader interface {
 	GetObject(context.Context, *awss3.GetObjectInput, ...func(*awss3.Options)) (*awss3.GetObjectOutput, error)
 }
 
-func Observe(ctx context.Context, b Binding, owned []string) (site.Observation, error) {
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(b.Region))
-	if err != nil {
-		return site.Observation{}, err
-	}
+func Observe(ctx context.Context, cfg aws.Config, b Binding, owned []string) (site.Observation, error) {
 	return observe(ctx, awss3.NewFromConfig(cfg), b, owned)
 }
 

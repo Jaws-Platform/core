@@ -89,11 +89,12 @@ func (m *memoryS3) Remove(ctx context.Context, key string, prior ObjectVersion) 
 }
 
 type fixture struct {
-	req    Request
-	dest   S3Destination
-	build  memoryBuild
-	remote *memoryS3
-	path   string
+	req     Request
+	dest    S3Destination
+	build   memoryBuild
+	remote  *memoryS3
+	tracked *Ownership
+	path    string
 }
 
 func newFixture(t *testing.T) fixture {
@@ -107,7 +108,7 @@ func newFixture(t *testing.T) fixture {
 }
 func (f fixture) plan(t *testing.T) Preview {
 	t.Helper()
-	result, err := PlanS3(t.Context(), f.req, f.build, f.dest, f.remote, f.path)
+	result, err := PlanS3(t.Context(), f.req, f.build, f.dest, f.remote, f.tracked, f.path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +116,7 @@ func (f fixture) plan(t *testing.T) Preview {
 }
 func (f fixture) apply(t *testing.T, resume bool) (S3Result, error) {
 	t.Helper()
-	return PublishS3(t.Context(), f.req, f.build, f.dest, f.remote, f.path, resume)
+	return PublishS3(t.Context(), f.req, f.build, f.dest, f.remote, f.tracked, f.path, resume)
 }
 func TestS3PlanApplyAndRepeat(t *testing.T) {
 	f := newFixture(t)

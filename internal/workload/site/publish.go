@@ -1,6 +1,7 @@
 package site
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,14 +14,10 @@ import (
 )
 
 type plan struct {
-	Context planContext        `json:"context"`
-	Before  artifact.Inventory `json:"before"`
-	Build   artifact.Inventory `json:"build"`
-}
-
-type Publication struct {
-	Changed int
-	Files   artifact.Inventory
+	Context   planContext        `json:"context"`
+	Before    artifact.Inventory `json:"before"`
+	Build     artifact.Inventory `json:"build"`
+	Ownership *ownershipReview   `json:"ownership,omitempty"`
 }
 
 func writePlan(path string, p any) error {
@@ -43,27 +40,26 @@ func verify(actual, expected, completed artifact.Inventory, label string) error 
 	return nil
 }
 
-func Publish(req Request, build Build, target Target, planPath string, resume bool) (Publication, error) {
-	var result Publication
+func Publish(ctx context.Context, req Request, build Build, target Target, tracked *Ownership, planPath string, resume bool) (int, error) {
 	var record plan
 	if err := jsonrecord.Read(planPath, &record); err != nil {
-		return result, err
+		return 0, err
 	}
 	if !reflect.DeepEqual(record.Context, req.context(target)) {
-		return result, fmt.Errorf("plan does not match this target, deployment, site binding or previous ownership")
+		return 0, fmt.Errorf("plan does not match this target, deployment or current site binding")
 	}
 	if err := record.Before.Validate(); err != nil {
-		return result, err
+		return 0, err
 	}
 	if err := record.Build.Validate(); err != nil {
-		return result, err
+		return 0, err
 	}
-	hashes, scope, err := previewBuild(req, build)
+	hashes, scope, err := previewBuild(req, build, record.Ownership)
 	if err != nil {
-		return result, err
+		return 0, err
 	}
 	if err := verify(hashes, record.Build, nil, "artifact"); err != nil {
-		return result, err
+		return 0, err
 	}
 	desired := maps.Clone(record.Before)
 	for _, key := range scope.keys {
@@ -71,21 +67,32 @@ func Publish(req Request, build Build, target Target, planPath string, resume bo
 	}
 	for _, c := range compare(hashes, record.Before, scope) {
 		if c.Action == "conflict" {
-			return result, fmt.Errorf("publisher ownership conflict at %q", c.Key)
+			return 0, fmt.Errorf("publisher ownership conflict at %q", c.Key)
 		}
 	}
 	maps.Copy(desired, hashes)
+	update, err := tracked.prepare(ctx, req, record.Ownership, record, hashes, resume)
+	if err != nil {
+		return 0, err
+	}
 	actual, err := target.Snapshot()
 	if err != nil {
-		return result, err
+		return 0, err
+	}
+	if update.completed() {
+		return 0, verify(actual, desired, nil, "published target")
 	}
 	var completed artifact.Inventory
 	if resume {
 		completed = desired
 	}
 	if err := verify(actual, record.Before, completed, "target"); err != nil {
-		return result, err
+		return 0, err
 	}
+	if err := update.claim(ctx); err != nil {
+		return 0, err
+	}
+	count := 0
 	for _, key := range scope.keys {
 		if actual[key] == desired[key] {
 			continue
@@ -93,24 +100,23 @@ func Publish(req Request, build Build, target Target, planPath string, resume bo
 		if digest := hashes[key]; digest != "" {
 			source, err := build.Open(key)
 			if err != nil {
-				return result, err
+				return count, err
 			}
 			err = errors.Join(target.Put(key, actual[key], digest, source), source.Close())
 			if err != nil {
-				return result, err
+				return count, err
 			}
 		} else if err := target.Remove(key, actual[key]); err != nil {
-			return result, err
+			return count, err
 		}
-		result.Changed++
+		count++
 	}
 	final, err := target.Snapshot()
 	if err != nil {
-		return result, err
+		return count, err
 	}
 	if err := verify(final, desired, nil, "published target"); err != nil {
-		return result, err
+		return count, err
 	}
-	result.Files = hashes
-	return result, nil
+	return count, update.finish(ctx)
 }

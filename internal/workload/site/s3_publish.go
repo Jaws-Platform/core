@@ -17,13 +17,17 @@ import (
 // RefreshID is set after origin verification for a plan that changed content.
 // It is stable across recovery attempts, including after a lost cache response.
 type S3Result struct {
-	Publication
+	Changed   int
 	RefreshID string
+	ownership *ownershipUpdate
 }
+
+// RecordOwnership completes the publication after the cache request succeeds.
+func (r S3Result) RecordOwnership(ctx context.Context) error { return r.ownership.finish(ctx) }
 
 func (p s3Plan) check(req Request, dest S3Destination) error {
 	if p.Format != s3PlanFormat || !reflect.DeepEqual(p.Request, req) || p.Destination != dest {
-		return fmt.Errorf("plan does not match this S3 destination, deployment, site binding or previous ownership")
+		return fmt.Errorf("plan does not match this S3 destination, deployment or current site binding")
 	}
 	id, err := hex.DecodeString(p.ID)
 	if err != nil || len(id) != 16 {
@@ -68,7 +72,7 @@ func publishOrder(c Change) int {
 	return 0
 }
 
-func PublishS3(ctx context.Context, req Request, build Build, dest S3Destination, remote S3Writer, path string, resume bool) (S3Result, error) {
+func PublishS3(ctx context.Context, req Request, build Build, dest S3Destination, remote S3Writer, tracked *Ownership, path string, resume bool) (S3Result, error) {
 	var p s3Plan
 	if err := jsonrecord.Read(path, &p); err != nil {
 		return S3Result{}, err
@@ -76,7 +80,7 @@ func PublishS3(ctx context.Context, req Request, build Build, dest S3Destination
 	if err := p.check(req, dest); err != nil {
 		return S3Result{}, err
 	}
-	actualBuild, scope, err := previewBuild(req, build)
+	actualBuild, scope, err := previewBuild(req, build, p.Ownership)
 	if err != nil {
 		return S3Result{}, err
 	}
@@ -92,11 +96,21 @@ func PublishS3(ctx context.Context, req Request, build Build, dest S3Destination
 			return S3Result{}, fmt.Errorf("publisher ownership conflict at %q", c.Key)
 		}
 	}
+	update, err := tracked.prepare(ctx, req, p.Ownership, p, p.Build, resume)
+	if err != nil {
+		return S3Result{}, err
+	}
 	current, err := remote.Snapshot(ctx, scope.keys)
 	if err != nil {
 		return S3Result{}, err
 	}
 	if err := p.checkCurrent(current, scope.keys, resume); err != nil {
+		return S3Result{}, err
+	}
+	if update.completed() {
+		return S3Result{}, verify(current.digests(), p.Build, nil, "published S3 destination")
+	}
+	if err := update.claim(ctx); err != nil {
 		return S3Result{}, err
 	}
 	slices.SortStableFunc(changes, func(a, b Change) int { return publishOrder(a) - publishOrder(b) })
@@ -159,6 +173,6 @@ func PublishS3(ctx context.Context, req Request, build Build, dest S3Destination
 	if needsRefresh {
 		result.RefreshID = "jaws-" + p.ID
 	}
-	result.Files = actualBuild
+	result.ownership = update
 	return result, nil
 }

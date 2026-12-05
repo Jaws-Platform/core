@@ -16,6 +16,10 @@ func Read(path string, out any) error {
 	if err != nil {
 		return err
 	}
+	return Decode(data, out)
+}
+
+func Decode(data []byte, out any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if err := checkJSONValue(dec, 0); err != nil {

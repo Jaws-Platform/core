@@ -125,3 +125,47 @@ func TestOperatorBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestSiteOwnershipBinding(t *testing.T) {
+	src, err := os.ReadFile("../../../examples/docs-site/s3-binding.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logical := config.SiteBinding{Site: "product-docs", URL: "https://docs.example.com/", Paths: []string{"**"}}
+	path := filepath.Join(t.TempDir(), "binding.json")
+	for _, tc := range []struct {
+		name, field string
+		want        *OwnershipBinding
+	}{
+		{"required", "", nil},
+		{"separate bucket", `"ownership_state":{"bucket":"example-state","key":"sites/docs.json"},`, &OwnershipBinding{
+			Bucket: "example-state", Key: "sites/docs.json", Region: "us-east-1", Owner: "123456789012",
+		}},
+		{"explicit account and region", `"ownership_state":{"bucket":"example-state","key":"sites/docs.json","region":"us-west-2","expected_bucket_owner":"987654321012"},`, &OwnershipBinding{
+			Bucket: "example-state", Key: "sites/docs.json", Region: "us-west-2", Owner: "987654321012",
+		}},
+		{"outside origin prefix", `"ownership_state":{"bucket":"example-platform-sites","key":"private/docs.json"},`, &OwnershipBinding{
+			Bucket: "example-platform-sites", Key: "private/docs.json", Region: "us-east-1", Owner: "123456789012",
+		}},
+		{"inside origin prefix", `"ownership_state":{"bucket":"example-platform-sites","key":"sites/product-docs/core.json"},`, nil},
+		{"wildcard state key", `"ownership_state":{"bucket":"example-state","key":"sites/*.json"},`, nil},
+		{"ambiguous key", `"ownership_state":{"bucket":"example-state","key":"sites/docs.json","key":"sites/other.json"},`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := strings.Replace(string(src), `"region":`, tc.field+`"region":`, 1)
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			b, err := ReadBinding(path, logical)
+			if tc.want == nil {
+				if err == nil {
+					t.Fatalf("accepted unsafe ownership binding: %+v", b)
+				}
+				return
+			}
+			if err != nil || b.Ownership == nil || *b.Ownership != *tc.want {
+				t.Fatalf("ownership binding = %+v, %v", b.Ownership, err)
+			}
+		})
+	}
+}

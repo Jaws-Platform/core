@@ -278,20 +278,31 @@ Core uses the AWS SDK credential chain. It lists the entire prefix with `s3:List
 
 The report describes observations across multiple requests. Concurrent writers can change the prefix during the scan. Running this preview without `--plan` prints a report and requires only read access to the S3 destination. A listed key that cannot be represented by the contract’s relative file keys, including a directory-marker object ending in a slash, stops the preview and identifies that key.
 
-## Use wildcard site ownership
+## Manage site ownership with `owned_paths`
 
-Wildcard ownership requires a Core build with Contract v0.10.0. Use `owned_globs = ["**"]` on the owner site's block for a dedicated local directory, bucket, or S3 prefix. `*` matches within a single segment. For example, `assets/*.css` matches CSS files directly under `assets/`. A whole `**` segment also matches across directories. Literal `owned_files` entries can be used alongside globs and keep their existing behavior. Update both HCL version headers together when upgrading an existing site.
+Use a Core build with Contract v0.10.0 and update both HCL version headers together. The platform owner can set `owned_paths = ["**"]` for a dedicated publish destination, or narrow it with a mix of exact paths and wildcards such as `["index.html", "assets/**"]`. A single `*` stays within one directory level. A whole `**` segment matches across directories. The project still selects its build directory, and Core walks it to find the files.
 
-Core handles only the matching files in the build or in the protected ownership manifest from the previous verified publish. A matching object found only at the destination is retained. Trying to publish over an unrecorded object or a recorded object whose bytes have changed produces a conflict. An empty wildcard build is rejected. The saved plan records the previous ownership and the exact file changes for review.
-
-For a new destination, start without `--previous-manifest`. For an existing site, first preview and publish the verified current build with its exact ownership config and `--write-manifest` to seed the record. Review that publish as a no-op. Then enable the glob and use the recorded manifest for subsequent releases. Keep the manifest outside the artifact and local site trees, alongside the trusted plan. `--inventory` previews check its logical site, repository and deployment. Local and S3 operations also check its physical destination.
+Core reads its protected record on preview and uses it to identify previously published files. A matching destination file that Core never recorded stays in place. A build collision with an unrecorded file, or a recorded file with unexpected bytes, blocks the plan. Core rejects empty builds under `owned_paths`. A saved plan pins the prior record and lists the exact file changes.
 
 ```sh
-./bin/jaws-core preview "${site_args[@]}" --plan "$plan" --previous-manifest "$previous"
-./bin/jaws-core publish "${site_args[@]}" --plan "$plan" --previous-manifest "$previous" --write-manifest "$next"
+./bin/jaws-core preview "${site_args[@]}" --plan "$plan"
+./bin/jaws-core publish "${site_args[@]}" --plan "$plan"
 ```
 
-Choose a new output path for each release. Core writes the next manifest only after verifying the published content and requesting any required CloudFront invalidation. Promote it in the protected operator store after success. On interruption, keep the previous manifest and retry the original plan with `--resume`, using the same build and manifest paths.
+For a local target, Core stores the record beside the publish directory in an operator-controlled parent. For S3, add one `ownership_state` object to the protected operator binding. It identifies a private, versioned bucket and a unique key for this site outside its public content. It inherits the destination region and bucket owner unless `region` and `expected_bucket_owner` are supplied inside `ownership_state`. Reuse this binding for previews and publishes.
+
+```json
+{
+  "ownership_state": {
+    "bucket": "example-platform-state",
+    "key": "sites/product-docs/prod.json"
+  }
+}
+```
+
+For an existing site, seed the record once with the verified live build and its prior `owned_files` allowlist. Keep both `owned_files` and `owned_paths` in a temporary owner configuration during that seed. Verify every build file is covered by the prior allowlist, preview zero origin changes, and apply that plan to initialize the record. Then remove the old list and preview again. An offline `--inventory` preview has only its synthetic inventory. Use the actual target or protected S3 binding to review previously published files.
+
+Core claims the saved plan before writing content and advances the record after verifying the published files and requesting any required CloudFront invalidation. If publication stops, retry the original plan and build with `--resume`. If unexpected origin drift prevents resuming, reconcile the origin and restore the verified pre-publication record through the operator's recovery access before previewing again.
 
 ## Publish a reviewed S3 plan
 
@@ -344,7 +355,7 @@ Core rechecks the binding, build hashes, owned object revisions and retained key
 ./bin/jaws-core publish "${site_args[@]}" --plan "$plan" --resume
 ```
 
-Resume accepts completed changes with the intended bytes and applies the remainder. An unexpected revision or a changed retained key set calls for a fresh preview and review. For a plan with changes, Core submits one distribution-wide `/*` invalidation. Retries use the same caller reference. The CLI prints the invalidation ID and CloudFront status. `InProgress` means the origin is verified and edge propagation is pending. `Completed` confirms the invalidation finished. A plan with zero changes skips invalidation. [CloudFront invalidation behavior](https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CreateInvalidation.html)
+Resume accepts completed changes with the intended bytes and applies the remainder. When using legacy exact ownership without a state record, unexpected origin drift calls for a fresh preview and review. For a plan with changes, Core submits one distribution-wide `/*` invalidation. Retries use the same caller reference. The CLI prints the invalidation ID and CloudFront status. `InProgress` means the origin is verified and edge propagation is pending. `Completed` confirms the invalidation finished. A plan with zero changes skips invalidation. [CloudFront invalidation behavior](https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CreateInvalidation.html)
 
 ### AWS permissions
 
@@ -358,7 +369,9 @@ Use the SDK credential chain with an identity scoped to the operator binding. A 
 | Publisher object scope | Add or replace objects, carry forward tags on replacements and create delete markers for removals. | `s3:PutObject`, `s3:GetObjectVersionTagging` for replacements, `s3:PutObjectTagging` when copying tags and `s3:DeleteObject` for removals. |
 | Bound distribution ARN | Submit or recover the plan's invalidation. | `cloudfront:CreateInvalidation` |
 
-Restrict each action to its resource type. Use exact object ARNs for literal ownership or a dedicated site prefix such as `arn:aws:s3:::example-platform-sites/sites/product-docs/*` for whole-prefix ownership. IAM `*` spans slashes, so Core evaluates the Contract glob and the manifest before approving concrete keys. Keep permanent version deletion outside the publishing role. [AWS S3 policy actions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html) · [IAM resource wildcards](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_resource.html)
+Restrict each action to its resource type. Use exact object ARNs for literal ownership or a dedicated site prefix such as `arn:aws:s3:::example-platform-sites/sites/product-docs/*` for whole-prefix ownership. IAM `*` spans slashes, so Core evaluates the Contract paths and the ownership record before approving concrete keys. Keep permanent version deletion outside the publishing role. [AWS S3 policy actions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html) · [IAM resource wildcards](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_resource.html)
+
+With `ownership_state`, preview and publish also need `s3:GetBucketVersioning` on the state bucket and `s3:GetObject` on the exact state key. To confirm absence before the first publish, grant `s3:ListBucket` with an `s3:prefix` condition equal to that key. Publish also needs `s3:PutObject` on the exact key. Core writes it conditionally against the prior revision. Keep access to restore prior state versions separate from the publisher. Add any KMS access required by the bucket policy. [S3 conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
 
 ## Provision a governed private bucket
 

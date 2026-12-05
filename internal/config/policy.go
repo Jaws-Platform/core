@@ -20,7 +20,7 @@ type Platform struct {
 	Sites    map[string]struct {
 		URL      string
 		Owned    []string `json:"owned_files"`
-		Globs    []string `json:"owned_globs"`
+		Paths    []string `json:"owned_paths"`
 		Audience []string
 	} `json:"site"`
 	Pipelines  map[string]pipeline              `json:"pipeline"`
@@ -86,7 +86,7 @@ type SiteBinding struct {
 	URL       string   `json:"url"`
 	Directory string   `json:"directory"`
 	Owned     []string `json:"owned_files"`
-	Globs     []string `json:"owned_globs,omitempty"`
+	Paths     []string `json:"owned_paths,omitempty"`
 }
 
 func LoadPlatform(path string) (*Platform, error) {
@@ -338,9 +338,9 @@ func (p *Platform) ResolveSite(proj *Project, name string) (SiteBinding, error) 
 	site := p.Sites[alias]
 	owned := slices.Clone(site.Owned)
 	slices.Sort(owned)
-	globs := slices.Clone(site.Globs)
-	slices.Sort(globs)
-	binding := SiteBinding{Project: proj.Name, Site: alias, URL: site.URL, Directory: op.Inputs["directory"].(string), Owned: owned, Globs: globs}
+	paths := slices.Clone(site.Paths)
+	slices.Sort(paths)
+	binding := SiteBinding{Project: proj.Name, Site: alias, URL: site.URL, Directory: op.Inputs["directory"].(string), Owned: owned, Paths: paths}
 	if !proj.legacyOperations() {
 		binding.Pipeline = op.Pipeline
 	}

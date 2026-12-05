@@ -23,7 +23,6 @@ type targetOpener func(target, artifact, plan string, publish bool) (site.Target
 
 type options struct {
 	platform, project, repository, deployment, artifact, target, inventory, plan, s3Binding string
-	previousManifest, writeManifest                                                         string
 	resume                                                                                  bool
 }
 
@@ -119,12 +118,10 @@ func siteOptions(command string, args []string, stderr io.Writer) (options, erro
 	f.StringVar(&o.target, "target", "", "existing local site directory")
 	f.StringVar(&o.plan, "plan", "", "reviewed plan file in the operator workspace")
 	f.StringVar(&o.s3Binding, "s3-binding", "", "operator-owned S3 site binding")
-	f.StringVar(&o.previousManifest, "previous-manifest", "", "protected ownership manifest from the last verified publish")
 	if command == "preview" {
 		f.StringVar(&o.inventory, "inventory", "", "destination inventory JSON")
 	} else {
 		f.BoolVar(&o.resume, "resume", false, "resume this reviewed plan")
-		f.StringVar(&o.writeManifest, "write-manifest", "", "record this verified publication in a new ownership manifest")
 	}
 	if err := f.Parse(args); err != nil {
 		return o, err
@@ -166,12 +163,6 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 	if err != nil {
 		return 2, err
 	}
-	if command == "publish" && len(b.Globs) > 0 && o.writeManifest == "" {
-		return 2, errors.New("supply --write-manifest when publishing with wildcard ownership")
-	}
-	if err := checkManifestPaths(o); err != nil {
-		return 2, err
-	}
 	build, err := local.OpenBuild(o.artifact, b.Directory)
 	if err != nil {
 		return 2, err
@@ -184,6 +175,7 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 	var preview site.Preview
 	location := ""
 	if o.target != "" {
+		ctx := context.Background()
 		target, err := openTarget(o.target, o.artifact, o.plan, command == "publish")
 		if err != nil {
 			return 2, err
@@ -191,32 +183,28 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 		defer target.Close()
 		identity := target.Identity()
 		location = identity.Location
-		ownerTarget := site.OwnershipTarget{Local: &identity}
-		req.Previous, err = site.ReadOwnershipManifest(o.previousManifest, req, ownerTarget)
-		if err != nil {
-			return 2, err
-		}
-		if command == "publish" {
-			result, err := site.Publish(req, build, target, o.plan, o.resume)
+		var tracked *site.Ownership
+		if len(b.Paths) > 0 {
+			store, err := local.OpenOwnershipStore(identity, o.artifact, o.plan)
 			if err != nil {
 				return 2, err
 			}
-			if err := writeOwnershipManifest(o, req, ownerTarget, result); err != nil {
+			tracked = &site.Ownership{Store: store, Target: site.OwnershipTarget{Local: &identity}}
+		}
+		if command == "publish" {
+			count, err := site.Publish(ctx, req, build, target, tracked, o.plan, o.resume)
+			if err != nil {
 				return 2, err
 			}
-			fmt.Fprintf(out, "Verified local publication of %s/%s: %d file(s) changed\n", b.Project, o.deployment, result.Changed)
+			fmt.Fprintf(out, "Verified local publication of %s/%s: %d file(s) changed\n", b.Project, o.deployment, count)
 			return 0, nil
 		}
-		result, err := site.PreviewTarget(req, build, target, o.plan)
+		result, err := site.PreviewTarget(ctx, req, build, target, tracked, o.plan)
 		if err != nil {
 			return 2, err
 		}
 		preview = result
 	} else {
-		req.Previous, err = site.ReadOwnershipManifest(o.previousManifest, req, site.OwnershipTarget{})
-		if err != nil {
-			return 2, err
-		}
 		result, err := site.PreviewInventory(req, build, o.inventory)
 		if err != nil {
 			return 2, err
@@ -236,7 +224,7 @@ func showPreview(out io.Writer, preview site.Preview, label string, b config.Sit
 		fmt.Fprintf(out, "%s\t%s\n", c.Action, c.Key)
 	}
 	if preview.Blocked {
-		if len(b.Globs) == 0 {
+		if len(b.Paths) == 0 {
 			fmt.Fprintln(out, "Blocked: the build contains keys outside the publisher's ownership.")
 		} else {
 			fmt.Fprintln(out, "Blocked: a file is outside the publisher's ownership, has no previous ownership record, or has changed since that record.")

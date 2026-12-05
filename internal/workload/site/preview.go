@@ -2,6 +2,7 @@
 package site
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"slices"
@@ -23,18 +24,16 @@ type planContext struct {
 	Repository string             `json:"repository"`
 	Deployment string             `json:"deployment"`
 	Binding    config.SiteBinding `json:"binding"`
-	Previous   artifact.Inventory `json:"previous_ownership,omitempty"`
 }
 
 type Request struct {
 	Repository string             `json:"repository"`
 	Deployment string             `json:"deployment"`
 	Binding    config.SiteBinding `json:"binding"`
-	Previous   artifact.Inventory `json:"previous_ownership,omitempty"`
 }
 
 func (r Request) context(target Target) planContext {
-	return planContext{Version: 2, Target: target.Identity(), Repository: r.Repository, Deployment: r.Deployment, Binding: r.Binding, Previous: r.Previous}
+	return planContext{Version: 2, Target: target.Identity(), Repository: r.Repository, Deployment: r.Deployment, Binding: r.Binding}
 }
 
 type Build interface {
@@ -57,12 +56,12 @@ type Preview struct {
 	Blocked, Removals bool
 }
 
-func previewBuild(req Request, build Build) (artifact.Inventory, ownership, error) {
+func previewBuild(req Request, build Build, review *ownershipReview) (artifact.Inventory, ownership, error) {
 	hashes, err := build.Snapshot()
 	if err != nil {
 		return nil, ownership{}, err
 	}
-	scope, err := req.ownership(hashes)
+	scope, err := req.ownership(hashes, review.previousFiles())
 	return hashes, scope, err
 }
 
@@ -75,8 +74,12 @@ func previewChanges(build, before artifact.Inventory, scope ownership) Preview {
 	return result
 }
 
-func PreviewTarget(req Request, build Build, target Target, planPath string) (Preview, error) {
-	hashes, scope, err := previewBuild(req, build)
+func PreviewTarget(ctx context.Context, req Request, build Build, target Target, tracked *Ownership, planPath string) (Preview, error) {
+	review, err := tracked.review(ctx, req)
+	if err != nil {
+		return Preview{}, err
+	}
+	hashes, scope, err := previewBuild(req, build, review)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -86,7 +89,7 @@ func PreviewTarget(req Request, build Build, target Target, planPath string) (Pr
 	}
 	result := previewChanges(hashes, before, scope)
 	if !result.Blocked {
-		err = writePlan(planPath, plan{req.context(target), before, hashes})
+		err = writePlan(planPath, plan{Context: req.context(target), Before: before, Build: hashes, Ownership: review})
 	}
 	return result, err
 }
@@ -105,7 +108,7 @@ func PreviewInventory(req Request, build Build, path string) (Preview, error) {
 	if err := source.Files.Validate(); err != nil {
 		return Preview{}, err
 	}
-	hashes, scope, err := previewBuild(req, build)
+	hashes, scope, err := previewBuild(req, build, nil)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -122,7 +125,7 @@ func compare(build, before artifact.Inventory, scope ownership) []Change {
 	var changes []Change
 	for _, key := range artifact.Keys(build, before) {
 		desired, current := build[key], before[key]
-		previous, guarded := scope.globBefore[key]
+		previous, guarded := scope.pathBefore[key]
 		action := "overwrite"
 		switch {
 		case !allowed[key]:
@@ -151,8 +154,12 @@ type Observation struct {
 	Other []string
 }
 
-func PreviewObservation(req Request, build Build, observe func([]string) (Observation, error)) (Preview, error) {
-	hashes, scope, err := previewBuild(req, build)
+func PreviewObservation(ctx context.Context, req Request, build Build, tracked *Ownership, observe func([]string) (Observation, error)) (Preview, error) {
+	review, err := tracked.review(ctx, req)
+	if err != nil {
+		return Preview{}, err
+	}
+	hashes, scope, err := previewBuild(req, build, review)
 	if err != nil {
 		return Preview{}, err
 	}

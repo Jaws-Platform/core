@@ -1,10 +1,14 @@
 package site
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Jaws-Platform/core/internal/artifact"
@@ -37,18 +41,18 @@ func TestSiteGlobMatching(t *testing.T) {
 
 func TestSiteOwnershipCombinesExactFilesAndCurrentGlobs(t *testing.T) {
 	request := Request{
-		Binding: config.SiteBinding{Owned: []string{"index.html"}, Globs: []string{"assets/**"}},
-		Previous: artifact.Inventory{
-			"assets/old.css":  digest("old stylesheet"),
-			"docs/index.html": digest("former scope"),
-			"index.html":      digest("old index"),
-		},
+		Binding: config.SiteBinding{Owned: []string{"index.html"}, Paths: []string{"assets/**", "feed.xml"}},
 	}
-	build, err := (memoryBuild{"index.html": "new index", "assets/theme/new.css": "new stylesheet"}).Snapshot()
+	previous := artifact.Inventory{
+		"assets/old.css":  digest("old stylesheet"),
+		"docs/index.html": digest("former scope"),
+		"index.html":      digest("old index"),
+	}
+	build, err := (memoryBuild{"index.html": "new index", "assets/theme/new.css": "new stylesheet", "feed.xml": "feed"}).Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope, err := request.ownership(build)
+	scope, err := request.ownership(build, previous)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,18 +63,55 @@ func TestSiteOwnershipCombinesExactFilesAndCurrentGlobs(t *testing.T) {
 	}
 	got := compare(build, current, scope)
 	want := []Change{{"remove", "assets/old.css"}, {"add", "assets/theme/new.css"},
-		{"retain", "docs/index.html"}, {"overwrite", "index.html"}}
+		{"retain", "docs/index.html"}, {"add", "feed.xml"}, {"overwrite", "index.html"}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
+}
+
+type memoryOwnership struct {
+	data         []byte
+	revision     string
+	writes       int
+	loseResponse bool
+}
+
+func (s *memoryOwnership) Location() string { return "protected-store" }
+func (s *memoryOwnership) Read(context.Context) ([]byte, string, error) {
+	return slices.Clone(s.data), s.revision, nil
+}
+func (s *memoryOwnership) Write(_ context.Context, data []byte, previous string) (string, error) {
+	if previous != s.revision {
+		return "", errors.New("precondition failed")
+	}
+	s.writes++
+	s.revision = fmt.Sprint(s.writes)
+	s.data = slices.Clone(data)
+	if s.loseResponse {
+		return "", errors.New("lost response")
+	}
+	return s.revision, nil
 }
 
 func wildcardS3(t *testing.T) fixture {
 	t.Helper()
 	f := newFixture(t)
 	f.req.Binding.Owned = nil
-	f.req.Binding.Globs = []string{"**"}
-	f.req.Previous = f.remote.snapshot.digests()
+	f.req.Binding.Paths = []string{"**"}
+	store := &memoryOwnership{}
+	f.tracked = &Ownership{Store: store, Target: OwnershipTarget{S3: &f.dest}}
+	saved, revision, err := f.tracked.load(t.Context(), f.req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.Files = f.remote.snapshot.digests()
+	raw, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Write(t.Context(), raw, revision); err != nil {
+		t.Fatal(err)
+	}
 	f.remote.snapshot.Owned["human/notes.txt"] = version("operator-only", "manual")
 	return f
 }
@@ -83,14 +124,45 @@ func TestS3WildcardUsesPreviousVerifiedKeys(t *testing.T) {
 			t.Fatalf("missing %v in %+v", change, plan)
 		}
 	}
+	other := f
+	other.path = filepath.Join(t.TempDir(), "other.json")
+	other.plan(t)
+	old, _, err := f.tracked.load(t.Context(), f.req)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.remote.failOn = "z.css"
-	if result, err := f.apply(t, false); err == nil || result.Files != nil {
+	if result, err := f.apply(t, false); err == nil || result.ownership != nil {
 		t.Fatalf("interrupted release reported ownership: %+v %v", result, err)
+	}
+	if _, err := f.tracked.review(t.Context(), f.req); err == nil || !strings.Contains(err.Error(), "unfinished") {
+		t.Fatalf("preview accepted a pending publication: %v", err)
+	}
+	if _, err := other.apply(t, true); err == nil || !strings.Contains(err.Error(), "unfinished") {
+		t.Fatalf("a different release acquired the claim: %v", err)
 	}
 	f.remote.failOn = ""
 	recovered, err := f.apply(t, true)
-	if err != nil || len(recovered.Files) != 3 || recovered.Files["z.css"] != digest("new bytes") || recovered.RefreshID == "" {
+	if err != nil || recovered.RefreshID == "" {
 		t.Fatalf("resume: %+v %v", recovered, err)
+	}
+	pending, _, err := f.tracked.load(t.Context(), f.req)
+	if err != nil || pending.Pending == nil || len(pending.Files) != len(old.Files) || pending.Files["z.css"] != "" {
+		t.Fatalf("ownership advanced before cache confirmation: %+v %v", pending, err)
+	}
+	store := f.tracked.Store.(*memoryOwnership)
+	store.loseResponse = true
+	if err := recovered.RecordOwnership(t.Context()); err == nil {
+		t.Fatal("expected lost response after recording ownership")
+	}
+	store.loseResponse = false
+	settled, err := f.apply(t, true)
+	if err != nil || settled.Changed != 0 || settled.RefreshID != "" {
+		t.Fatalf("resume after a committed ownership record: %+v %v", settled, err)
+	}
+	saved, _, err := f.tracked.load(t.Context(), f.req)
+	if err != nil || saved.Pending != nil || len(saved.Files) != 3 || saved.Files["z.css"] != digest("new bytes") {
+		t.Fatalf("unexpected completed ownership: %+v %v", saved, err)
 	}
 	if !slices.Equal(f.remote.requests, []string{"put z.css", "put index.html", "remove old"}) {
 		t.Fatal(f.remote.requests)
@@ -99,11 +171,10 @@ func TestS3WildcardUsesPreviousVerifiedKeys(t *testing.T) {
 		t.Fatal("publication changed a matching unrecorded file")
 	}
 
-	f.req.Previous = recovered.Files
 	f.path = filepath.Join(t.TempDir(), "next.json")
 	f.plan(t)
 	if result, err := f.apply(t, false); err != nil || result.Changed != 0 || result.RefreshID != "" {
-		t.Fatalf("repeating with the next manifest: %+v %v", result, err)
+		t.Fatalf("repeating with the saved record: %+v %v", result, err)
 	}
 }
 
@@ -129,8 +200,45 @@ func TestS3WildcardBlocksCollisionsAndChangedOwnership(t *testing.T) {
 	}
 	f := wildcardS3(t)
 	f.plan(t)
-	f.req.Previous = artifact.Inventory{"index.html": digest("prior page")}
-	if _, err := f.apply(t, false); err == nil || len(f.remote.requests) != 0 {
+	saved, revision, err := f.tracked.load(t.Context(), f.req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.tracked.Store.Write(t.Context(), raw, revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.apply(t, false); err == nil || !strings.Contains(err.Error(), "changed since preview") || len(f.remote.requests) != 0 {
 		t.Fatalf("changed ownership reached publish: %v, %v", err, f.remote.requests)
+	}
+}
+
+func TestOwnershipClaimChecksRevisionAtWrite(t *testing.T) {
+	f := wildcardS3(t)
+	ctx := t.Context()
+	review, err := f.tracked.review(ctx, f.req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := f.tracked.prepare(ctx, f.req, review, "first plan", review.Files, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.tracked.prepare(ctx, f.req, review, "second plan", review.Files, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.claim(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.claim(ctx); err == nil || !strings.Contains(err.Error(), "precondition failed") {
+		t.Fatalf("a stale plan claimed the same state revision: %v", err)
+	}
+	saved, _, err := f.tracked.load(ctx, f.req)
+	if err != nil || saved.Pending == nil || saved.Pending.Plan != first.plan {
+		t.Fatalf("first claim was lost: %+v, %v", saved, err)
 	}
 }
