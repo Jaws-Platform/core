@@ -2,6 +2,7 @@ package workforce
 
 import (
 	"fmt"
+	"github.com/Jaws-Platform/core/internal/workload/awsorganization"
 	"maps"
 	"slices"
 
@@ -52,7 +53,7 @@ func expand(policy config.WorkforcePolicy, binding Binding, actual Snapshot) (*e
 			continue
 		}
 		if observed.State == "ACTIVE" {
-			if err := verifyAncestors(actual, observed.Ancestors); err != nil {
+			if err := awsorganization.VerifyAncestors(actual.RootID, actual.OUs, observed.Ancestors); err != nil {
 				return nil, fmt.Errorf("account %q: %w", alias, err)
 			}
 			e.active[account.ID] = true
@@ -83,25 +84,10 @@ func indexName(index map[string]string, name, id string) {
 	}
 }
 
-func verifyAncestors(snapshot Snapshot, path []string) error {
-	if len(path) == 0 || path[0] != snapshot.RootID {
-		return fmt.Errorf("account placement does not reach the verified organization root")
-	}
-	seen := map[string]bool{snapshot.RootID: true}
-	for i, id := range path[1:] {
-		ou, found := snapshot.OUs[id]
-		if seen[id] || !found || ou.Name == "" || ou.ParentID != path[i] {
-			return fmt.Errorf("account placement has unverifiable OU parentage")
-		}
-		seen[id] = true
-	}
-	return nil
-}
-
 func (e *expansion) scope(policy config.WorkforcePolicy, scope config.WorkforceScope, node string, source Source) error {
 	for _, alias := range scope.Accounts {
 		path := e.actual.Accounts[policy.Accounts[alias].ID].Ancestors
-		if len(path) == 0 || path[len(path)-1] != node || verifyAncestors(e.actual, path) != nil {
+		if len(path) == 0 || path[len(path)-1] != node || awsorganization.VerifyAncestors(e.actual.RootID, e.actual.OUs, path) != nil {
 			return fmt.Errorf("account %q does not match declared placement at %q %q", alias, source.Alias, source.OU)
 		}
 	}

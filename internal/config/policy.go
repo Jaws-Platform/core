@@ -15,6 +15,7 @@ type Platform struct {
 	PolicyRevision string `json:"-"`
 	Tooling        string `json:"tooling_account"`
 	WorkforcePolicy
+	Contacts ContactPolicy       `json:"-"`
 	Profiles map[string]struct{} `json:"profile"`
 	Sites    map[string]struct {
 		URL      string
@@ -132,6 +133,10 @@ func loadPlatform(path string, warn func(error)) (*Platform, error) {
 			return nil, p.problem("account."+name+".aws_account_id", "account ID already registered under %q", prev)
 		}
 		ids[acct.ID] = name
+	}
+	p.Contacts, err = d.contactPolicy()
+	if err != nil {
+		return nil, err
 	}
 	if err := p.checkWorkforce(); err != nil {
 		return nil, err

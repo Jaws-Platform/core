@@ -51,7 +51,7 @@ type fixture struct{ root, platform, project, artifact, inventory, target, plan 
 
 func namedOperationsFixture(t *testing.T, platform string) bool {
 	t.Helper()
-	return strings.Contains(read(t, platform), `contract_version = "0.8.0"`)
+	return strings.Contains(read(t, platform), `contract_version = "0.9.0"`)
 }
 
 func newFixture(t *testing.T) fixture {
