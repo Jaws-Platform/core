@@ -12,7 +12,6 @@ import (
 	"github.com/aws/smithy-go"
 
 	"github.com/Jaws-Platform/core/internal/artifact"
-	"github.com/Jaws-Platform/core/internal/config"
 	"github.com/Jaws-Platform/core/internal/workload/site"
 )
 
@@ -36,17 +35,17 @@ type Target struct {
 	ready   bool
 }
 
-func NewTarget(cfg aws.Config, b Binding, logical config.SiteBinding) *Target {
+func NewTarget(cfg aws.Config, b Binding) *Target {
 	client := awss3.NewFromConfig(cfg, func(o *awss3.Options) { o.Region = b.Region })
-	return &Target{client: client, binding: b, owned: slices.Clone(logical.Owned)}
+	return &Target{client: client, binding: b}
 }
 
-func (t *Target) Snapshot(ctx context.Context) (site.S3Snapshot, error) {
+func (t *Target) Snapshot(ctx context.Context, owned []string) (site.S3Snapshot, error) {
 	t.ready = false
 	if err := t.checkBucket(ctx); err != nil {
 		return site.S3Snapshot{}, err
 	}
-	snapshot, err := snapshotObjects(ctx, t.client, t.binding, t.owned)
+	snapshot, err := snapshotObjects(ctx, t.client, t.binding, owned)
 	if err != nil {
 		return site.S3Snapshot{}, err
 	}
@@ -55,6 +54,7 @@ func (t *Target) Snapshot(ctx context.Context) (site.S3Snapshot, error) {
 			return site.S3Snapshot{}, fmt.Errorf("owned key %q lacks a version ID", key)
 		}
 	}
+	t.owned = slices.Clone(owned)
 	t.ready = true
 	return snapshot, nil
 }

@@ -33,7 +33,7 @@ type S3Snapshot struct {
 }
 
 type S3Observer interface {
-	Snapshot(context.Context) (S3Snapshot, error)
+	Snapshot(ctx context.Context, owned []string) (S3Snapshot, error)
 }
 
 // A writer conditionally changes the prior object, checks the staged bytes, and
@@ -94,17 +94,18 @@ func (s S3Snapshot) check(owned []string) error {
 
 // PlanS3 records a reviewed write plan only for an authorized, conflict-free build.
 func PlanS3(ctx context.Context, req Request, build Build, dest S3Destination, remote S3Observer, path string) (Preview, error) {
-	before, err := remote.Snapshot(ctx)
+	hashes, scope, err := previewBuild(req, build)
 	if err != nil {
 		return Preview{}, err
 	}
-	if err := before.check(req.Binding.Owned); err != nil {
-		return Preview{}, err
-	}
-	result, hashes, err := previewChanges(req.Binding, build, before.digests())
+	before, err := remote.Snapshot(ctx, scope.keys)
 	if err != nil {
 		return Preview{}, err
 	}
+	if err := before.check(scope.keys); err != nil {
+		return Preview{}, err
+	}
+	result := previewChanges(hashes, before.digests(), scope)
 	appendRetained(&result, hashes, before.Other)
 	if result.Blocked {
 		return result, nil

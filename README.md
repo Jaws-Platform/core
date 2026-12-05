@@ -86,7 +86,7 @@ make demo
 make review test
 ```
 
-Core embeds the platform and project schemas from JAWS contract v0.9.0, release commit `eb63ae7d569a66b14bb0ca9f89043437f4e2feb8`. Go verifies the module against `go.sum` when building Core. HCL validation and local site previews can run offline after the build. [Module pin](go.mod) · [Contract release](https://github.com/Jaws-Platform/contract/releases/tag/v0.9.0)
+Core embeds the platform and project schemas from the JAWS Contract module pinned in `go.mod`. Go verifies the published module against `go.sum` when building Core. HCL validation and local site previews can run offline after the build. [Module pin](go.mod)
 
 To build and test Core directly from the checkout, run `go build -o ./bin/jaws-core ./cmd/jaws-core` and `go test ./...`. When upgrading from Core v0.1.0, replace `python -m jaws_core` with the compiled executable.
 
@@ -278,6 +278,21 @@ Core uses the AWS SDK credential chain. It lists the entire prefix with `s3:List
 
 The report describes observations across multiple requests. Concurrent writers can change the prefix during the scan. Running this preview without `--plan` prints a report and requires only read access to the S3 destination. A listed key that cannot be represented by the contract’s relative file keys, including a directory-marker object ending in a slash, stops the preview and identifies that key.
 
+## Use wildcard site ownership
+
+Wildcard ownership requires a Core build with Contract v0.10.0. Use `owned_globs = ["**"]` on the owner site's block for a dedicated local directory, bucket, or S3 prefix. `*` matches within a single segment. For example, `assets/*.css` matches CSS files directly under `assets/`. A whole `**` segment also matches across directories. Literal `owned_files` entries can be used alongside globs and keep their existing behavior. Update both HCL version headers together when upgrading an existing site.
+
+Core handles only the matching files in the build or in the protected ownership manifest from the previous verified publish. A matching object found only at the destination is retained. Trying to publish over an unrecorded object or a recorded object whose bytes have changed produces a conflict. An empty wildcard build is rejected. The saved plan records the previous ownership and the exact file changes for review.
+
+For a new destination, start without `--previous-manifest`. For an existing site, first preview and publish the verified current build with its exact ownership config and `--write-manifest` to seed the record. Review that publish as a no-op. Then enable the glob and use the recorded manifest for subsequent releases. Keep the manifest outside the artifact and local site trees, alongside the trusted plan. `--inventory` previews check its logical site, repository and deployment. Local and S3 operations also check its physical destination.
+
+```sh
+./bin/jaws-core preview "${site_args[@]}" --plan "$plan" --previous-manifest "$previous"
+./bin/jaws-core publish "${site_args[@]}" --plan "$plan" --previous-manifest "$previous" --write-manifest "$next"
+```
+
+Choose a new output path for each release. Core writes the next manifest only after verifying the published content and requesting any required CloudFront invalidation. Promote it in the protected operator store after success. On interruption, keep the previous manifest and retry the original plan with `--resume`, using the same build and manifest paths.
+
 ## Publish a reviewed S3 plan
 
 Add `distribution_id` to the six-field operator binding to enable a saved S3 plan. Use the ID from the platform's hosting configuration. The original six-field binding still works for the read-only report above. The following values illustrate the complete binding for a dedicated test site.
@@ -338,12 +353,12 @@ Use the SDK credential chain with an identity scoped to the operator binding. A 
 | Scope | Operations | Permissions |
 | --- | --- | --- |
 | Bound bucket and prefix | List current key names. Restrict the bucket-level list grant with the `s3:prefix` condition. | `s3:ListBucket` |
-| Bound bucket and exact owned object keys | Inspect bucket settings and read owned current bytes. | Bucket: `s3:GetBucketVersioning`, `s3:GetBucketOwnershipControls`, `s3:GetBucketObjectLockConfiguration`. Owned keys: `s3:GetObject`. |
+| Bound bucket and publisher object scope | Inspect bucket settings and read current bytes for the plan. | Bucket: `s3:GetBucketVersioning`, `s3:GetBucketOwnershipControls`, `s3:GetBucketObjectLockConfiguration`. Objects: `s3:GetObject`. |
 | Bound distribution ARN | Verify the configured origin and alias. | `cloudfront:GetDistribution` |
-| Exact owned object keys | Add or replace objects, carry forward tags on replacements and create delete markers for removals. | `s3:PutObject`, `s3:GetObjectVersionTagging` for replacements, `s3:PutObjectTagging` when copying tags and `s3:DeleteObject` for removals. |
+| Publisher object scope | Add or replace objects, carry forward tags on replacements and create delete markers for removals. | `s3:PutObject`, `s3:GetObjectVersionTagging` for replacements, `s3:PutObjectTagging` when copying tags and `s3:DeleteObject` for removals. |
 | Bound distribution ARN | Submit or recover the plan's invalidation. | `cloudfront:CreateInvalidation` |
 
-Restrict each action to its resource type. Clearing an owned key requires a delete marker only; leave permanent version deletion outside the publishing role. [AWS S3 policy actions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html)
+Restrict each action to its resource type. Use exact object ARNs for literal ownership or a dedicated site prefix such as `arn:aws:s3:::example-platform-sites/sites/product-docs/*` for whole-prefix ownership. IAM `*` spans slashes, so Core evaluates the Contract glob and the manifest before approving concrete keys. Keep permanent version deletion outside the publishing role. [AWS S3 policy actions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html) · [IAM resource wildcards](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_resource.html)
 
 ## Provision a governed private bucket
 

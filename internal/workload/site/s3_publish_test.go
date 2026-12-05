@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,8 +40,16 @@ type memoryS3 struct {
 func version(content, id string) ObjectVersion {
 	return ObjectVersion{Digest: digest(content), ETag: `"` + id + `"`, VersionID: id}
 }
-func (m *memoryS3) Snapshot(context.Context) (S3Snapshot, error) {
-	return S3Snapshot{Owned: maps.Clone(m.snapshot.Owned), Other: slices.Clone(m.snapshot.Other)}, nil
+func (m *memoryS3) Snapshot(_ context.Context, keys []string) (S3Snapshot, error) {
+	result := S3Snapshot{Owned: map[string]ObjectVersion{}, Other: slices.Clone(m.snapshot.Other)}
+	for key, version := range m.snapshot.Owned {
+		if slices.Contains(keys, key) {
+			result.Owned[key] = version
+		} else {
+			result.Other = append(result.Other, key)
+		}
+	}
+	return result, nil
 }
 func (m *memoryS3) Put(ctx context.Context, key string, prior *ObjectVersion, dgst string, source io.Reader) (ObjectVersion, error) {
 	old, exists := m.snapshot.Owned[key]
@@ -133,7 +140,7 @@ func TestS3PlanApplyAndRepeat(t *testing.T) {
 	f.path = filepath.Join(t.TempDir(), "next.json")
 	f.plan(t)
 	noop, err := f.apply(t, false)
-	if err != nil || noop != (S3Result{}) {
+	if err != nil || noop.Changed != 0 || noop.RefreshID != "" {
 		t.Fatalf("expected no-op without cache refresh, got %+v %v", noop, err)
 	}
 }

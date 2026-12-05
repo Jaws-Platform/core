@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Jaws-Platform/contract/examples"
 	"github.com/Jaws-Platform/core/internal/config"
 	"github.com/Jaws-Platform/core/internal/workload/awsorganization"
 	"github.com/Jaws-Platform/core/internal/workload/contacts"
@@ -37,8 +39,10 @@ func TestContactPreview(t *testing.T) {
 	raw, err := json.Marshal(binding)
 	must(t, err)
 	must(t, os.WriteFile(bindingPath, raw, 0600))
-	base := `
-contract_version = "0.9.0"
+	example, err := fs.ReadFile(examples.Files(), "platform/platform.hcl")
+	must(t, err)
+	header, _, _ := strings.Cut(string(example), "\n")
+	base := header + `
 registries = ["contacts"]
 onboarding "example" {
   repository = "https://git.example.org/work/example"
@@ -251,11 +255,11 @@ alternate_contact "research-operations" {
 	}
 	before := observations
 	for _, invalid := range []string{
-		strings.ReplaceAll(base, "0.9.0", "0.8.0"),
+		strings.Replace(base, header, `contract_version = "0.8.0"`, 1),
 		strings.Replace(base, dev, "444444444444", 1),
 		strings.Replace(base, `primary_contact = "office"`, `primary_contact = "finance"`, 1),
 		strings.Replace(base, `unmanaged_contacts = ["operations"]`, `unmanaged_contacts = ["billing"]`, 1),
-		"contract_version = \"0.9.0\"\nproject = \"example\"\n",
+		header + "\nproject = \"example\"\n",
 	} {
 		if _, err := run(invalid, ""); err == nil {
 			t.Fatal("invalid owner input passed")

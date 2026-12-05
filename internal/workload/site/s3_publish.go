@@ -17,20 +17,17 @@ import (
 // RefreshID is set after origin verification for a plan that changed content.
 // It is stable across recovery attempts, including after a lost cache response.
 type S3Result struct {
-	Changed   int
+	Publication
 	RefreshID string
 }
 
 func (p s3Plan) check(req Request, dest S3Destination) error {
 	if p.Format != s3PlanFormat || !reflect.DeepEqual(p.Request, req) || p.Destination != dest {
-		return fmt.Errorf("plan does not match this S3 destination, deployment or current site binding")
+		return fmt.Errorf("plan does not match this S3 destination, deployment, site binding or previous ownership")
 	}
 	id, err := hex.DecodeString(p.ID)
 	if err != nil || len(id) != 16 {
 		return fmt.Errorf("invalid S3 plan ID")
-	}
-	if err := p.Before.check(req.Binding.Owned); err != nil {
-		return err
 	}
 	return p.Build.Validate()
 }
@@ -38,14 +35,14 @@ func (p s3Plan) check(req Request, dest S3Destination) error {
 // A recovered changed key may already have its reviewed content. This relies on
 // the operator's exclusive writer window. Unchanged keys always need the exact
 // previewed version, even if their replacement has the same digest.
-func (p s3Plan) checkCurrent(current S3Snapshot, resume bool) error {
-	if err := current.check(p.Request.Binding.Owned); err != nil {
+func (p s3Plan) checkCurrent(current S3Snapshot, keys []string, resume bool) error {
+	if err := current.check(keys); err != nil {
 		return err
 	}
 	if !slices.Equal(current.Other, p.Before.Other) {
 		return fmt.Errorf("retained S3 key set changed; create a fresh preview")
 	}
-	for _, key := range p.Request.Binding.Owned {
+	for _, key := range keys {
 		actual, prior := current.Owned[key], p.Before.Owned[key]
 		if actual == prior {
 			continue
@@ -79,24 +76,27 @@ func PublishS3(ctx context.Context, req Request, build Build, dest S3Destination
 	if err := p.check(req, dest); err != nil {
 		return S3Result{}, err
 	}
-	actualBuild, err := build.Snapshot()
+	actualBuild, scope, err := previewBuild(req, build)
 	if err != nil {
 		return S3Result{}, err
 	}
 	if err := verify(actualBuild, p.Build, nil, "artifact"); err != nil {
 		return S3Result{}, err
 	}
-	changes := compare(p.Build, p.Before.digests(), req.Binding.Owned)
+	if err := p.Before.check(scope.keys); err != nil {
+		return S3Result{}, err
+	}
+	changes := compare(p.Build, p.Before.digests(), scope)
 	for _, c := range changes {
 		if c.Action == "conflict" {
-			return S3Result{}, fmt.Errorf("unowned artifact file %q", c.Key)
+			return S3Result{}, fmt.Errorf("publisher ownership conflict at %q", c.Key)
 		}
 	}
-	current, err := remote.Snapshot(ctx)
+	current, err := remote.Snapshot(ctx, scope.keys)
 	if err != nil {
 		return S3Result{}, err
 	}
-	if err := p.checkCurrent(current, resume); err != nil {
+	if err := p.checkCurrent(current, scope.keys, resume); err != nil {
 		return S3Result{}, err
 	}
 	slices.SortStableFunc(changes, func(a, b Change) int { return publishOrder(a) - publishOrder(b) })
@@ -143,11 +143,11 @@ func PublishS3(ctx context.Context, req Request, build Build, dest S3Destination
 		}
 		result.Changed++
 	}
-	final, err := remote.Snapshot(ctx)
+	final, err := remote.Snapshot(ctx, scope.keys)
 	if err != nil {
 		return result, err
 	}
-	if err := final.check(req.Binding.Owned); err != nil {
+	if err := final.check(scope.keys); err != nil {
 		return result, err
 	}
 	if !slices.Equal(final.Other, p.Before.Other) {
@@ -159,5 +159,6 @@ func PublishS3(ctx context.Context, req Request, build Build, dest S3Destination
 	if needsRefresh {
 		result.RefreshID = "jaws-" + p.ID
 	}
+	result.Files = actualBuild
 	return result, nil
 }

@@ -23,6 +23,7 @@ type targetOpener func(target, artifact, plan string, publish bool) (site.Target
 
 type options struct {
 	platform, project, repository, deployment, artifact, target, inventory, plan, s3Binding string
+	previousManifest, writeManifest                                                         string
 	resume                                                                                  bool
 }
 
@@ -118,10 +119,12 @@ func siteOptions(command string, args []string, stderr io.Writer) (options, erro
 	f.StringVar(&o.target, "target", "", "existing local site directory")
 	f.StringVar(&o.plan, "plan", "", "reviewed plan file in the operator workspace")
 	f.StringVar(&o.s3Binding, "s3-binding", "", "operator-owned S3 site binding")
+	f.StringVar(&o.previousManifest, "previous-manifest", "", "protected ownership manifest from the last verified publish")
 	if command == "preview" {
 		f.StringVar(&o.inventory, "inventory", "", "destination inventory JSON")
 	} else {
 		f.BoolVar(&o.resume, "resume", false, "resume this reviewed plan")
+		f.StringVar(&o.writeManifest, "write-manifest", "", "record this verified publication in a new ownership manifest")
 	}
 	if err := f.Parse(args); err != nil {
 		return o, err
@@ -163,13 +166,20 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 	if err != nil {
 		return 2, err
 	}
+	if command == "publish" && len(b.Globs) > 0 && o.writeManifest == "" {
+		return 2, errors.New("supply --write-manifest when publishing with wildcard ownership")
+	}
+	if err := checkManifestPaths(o); err != nil {
+		return 2, err
+	}
 	build, err := local.OpenBuild(o.artifact, b.Directory)
 	if err != nil {
 		return 2, err
 	}
 	defer build.Close()
+	req := site.Request{Binding: b, Deployment: o.deployment, Repository: o.repository}
 	if o.s3Binding != "" {
-		return runS3(command, o, b, build, out)
+		return runS3(command, o, req, build, out)
 	}
 	var preview site.Preview
 	location := ""
@@ -179,14 +189,22 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 			return 2, err
 		}
 		defer target.Close()
-		req := site.Request{Binding: b, Deployment: o.deployment, Repository: o.repository}
-		location = target.Identity().Location
+		identity := target.Identity()
+		location = identity.Location
+		ownerTarget := site.OwnershipTarget{Local: &identity}
+		req.Previous, err = site.ReadOwnershipManifest(o.previousManifest, req, ownerTarget)
+		if err != nil {
+			return 2, err
+		}
 		if command == "publish" {
-			count, err := site.Publish(req, build, target, o.plan, o.resume)
+			result, err := site.Publish(req, build, target, o.plan, o.resume)
 			if err != nil {
 				return 2, err
 			}
-			fmt.Fprintf(out, "Verified local publication of %s/%s: %d file(s) changed\n", b.Project, o.deployment, count)
+			if err := writeOwnershipManifest(o, req, ownerTarget, result); err != nil {
+				return 2, err
+			}
+			fmt.Fprintf(out, "Verified local publication of %s/%s: %d file(s) changed\n", b.Project, o.deployment, result.Changed)
 			return 0, nil
 		}
 		result, err := site.PreviewTarget(req, build, target, o.plan)
@@ -195,7 +213,11 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 		}
 		preview = result
 	} else {
-		result, err := site.PreviewInventory(b, build, o.inventory)
+		req.Previous, err = site.ReadOwnershipManifest(o.previousManifest, req, site.OwnershipTarget{})
+		if err != nil {
+			return 2, err
+		}
+		result, err := site.PreviewInventory(req, build, o.inventory)
 		if err != nil {
 			return 2, err
 		}
@@ -214,7 +236,11 @@ func showPreview(out io.Writer, preview site.Preview, label string, b config.Sit
 		fmt.Fprintf(out, "%s\t%s\n", c.Action, c.Key)
 	}
 	if preview.Blocked {
-		fmt.Fprintln(out, "Blocked: the build contains keys outside the publisher's ownership.")
+		if len(b.Globs) == 0 {
+			fmt.Fprintln(out, "Blocked: the build contains keys outside the publisher's ownership.")
+		} else {
+			fmt.Fprintln(out, "Blocked: a file is outside the publisher's ownership, has no previous ownership record, or has changed since that record.")
+		}
 		return 1, nil
 	}
 	if preview.Removals {
