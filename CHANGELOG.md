@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/Jaws-Platform/core/compare/v0.12.0...v0.13.0) (2026-12-05)
+
+
+### Features
+
+* **cli:** manage site ownership records automatically ([25f738d](https://github.com/Jaws-Platform/core/commit/25f738d9dd3f5961825374e38c92a5929987df1d))
+
 ## [0.12.0](https://github.com/Jaws-Platform/core/compare/v0.11.0...v0.12.0) (2026-12-05)
 
 
