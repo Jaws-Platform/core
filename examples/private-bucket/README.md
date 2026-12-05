@@ -89,3 +89,15 @@ To relinquish a slot, the owner pauses and drains provisioning writers and remov
 A definitive S3 create conflict after reservation can leave the binding in `name-conflict`. Drain all writers before using the owner-signed `--disposition collision` review and release. Core checks the original state and independently verifies that the reservation does not own the bucket. The foreign-account inventory check requires `s3:ListAllMyBuckets` in the target account. Keep the reservation if verification is inconclusive. Once released, start with a fresh preview and obtain the approval required for its exact name.
 
 The generic suite exercises admission, approvals, contention, interrupted creation and retention locally. Live first-write checks, cross-project and prefix denials, independent recovery and retrieval of retained versions belong in the customer's private qualification workspace.
+
+## Review a state-only adoption rehearsal
+
+Run this command with owner-controlled inputs. First obtain the source state through independent recovery, pin its SHA-256 and make two local state copies. Use the pinned OpenTofu release to move the six private-bucket resources into a separate local configuration without applying either plan. Point the adopted configuration at the existing bucket, policy, tags and storage controls. Keep other resources at their original addresses. Generate a refreshed plan for each half with read-only AWS credentials and local backends. Export both using `tofu show -json`.
+
+```sh
+jaws core bucket review-adoption --bucket example-existing-dataset \
+  --source-state source.tfstate --source-state-sha256 "$SOURCE_STATE_SHA256" \
+  --adopted-plan-json adopted.show.json --remaining-plan-json remaining.show.json
+```
+
+The review checks the source state digest, the six expected bucket resources, the original policy and tags, unchanged resource identities, and the complete remaining resource set. It rejects drift, changes, and imports in either plan. Keep the review with the independently verified source version, both native plans and the recorded identities. The review reads local files. Live takeover requires separately protected state and ledger changes, a Core execution binding for the retained policy, and independent recovery verification.
