@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/Jaws-Platform/core/compare/v0.13.0...v0.14.0) (2026-12-05)
+
+
+### Features
+
+* **preview:** publish to existing private sites ([#40](https://github.com/Jaws-Platform/core/issues/40)) ([cf97cab](https://github.com/Jaws-Platform/core/commit/cf97caba51930b4834b0cfc96bb5a01a5f751c78))
+
 ## [0.13.0](https://github.com/Jaws-Platform/core/compare/v0.12.0...v0.13.0) (2026-12-05)
 
 
