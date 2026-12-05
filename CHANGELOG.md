@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.12.0](https://github.com/Jaws-Platform/core/compare/v0.11.0...v0.12.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** preview owner aws account contacts ([#36](https://github.com/Jaws-Platform/core/issues/36))
+
+### Features
+
+* **cli:** preview owner aws account contacts ([#36](https://github.com/Jaws-Platform/core/issues/36)) ([85659ad](https://github.com/Jaws-Platform/core/commit/85659ad1c8ebb9b4cd962737f15b3c390596f594))
+
 ## [0.11.0](https://github.com/Jaws-Platform/core/compare/v0.10.1...v0.11.0) (2026-12-04)
 
 
