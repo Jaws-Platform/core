@@ -3,10 +3,11 @@ module github.com/Jaws-Platform/core
 go 1.25.0
 
 require (
-	github.com/Jaws-Platform/contract v0.8.0
+	github.com/Jaws-Platform/contract v0.9.0
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.26
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.7
+	github.com/aws/aws-sdk-go-v2/service/account v1.42.14
 	github.com/aws/aws-sdk-go-v2/service/cloudfront v1.78.3
 	github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.65.15
 	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.74.4

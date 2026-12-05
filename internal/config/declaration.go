@@ -21,10 +21,11 @@ import (
 	"github.com/zclconf/go-cty/cty"
 )
 
-var registryBlocks = map[string]string{
-	"accounts": "account", "sites": "site", "pipelines": "pipeline",
-	"organizations": "organization", "identities": "managed_group",
-	"profiles": "profile", "onboarding": "onboarding", "resource_types": "resource_type",
+var registryBlocks = map[string][]string{
+	"accounts": {"account"}, "sites": {"site"}, "pipelines": {"pipeline"},
+	"organizations": {"organization"}, "identities": {"managed_group"},
+	"profiles": {"profile"}, "onboarding": {"onboarding"}, "resource_types": {"resource_type"},
+	"contacts": {"primary_contact", "alternate_contact"},
 }
 
 type declaration struct {
@@ -217,14 +218,11 @@ func (d *declaration) loadRegistries() error {
 	}
 	for _, v := range names {
 		name, _ := v.(string)
-		block, ok := registryBlocks[name]
+		blocks, ok := registryBlocks[name]
 		if !ok {
 			return d.problem("registries", "unknown registry %v", v)
 		}
 		path := filepath.Join(root, "registries", name+".hcl")
-		if _, exists := d.data[block]; exists {
-			return d.problem(block, "declare all %s blocks in %s", block, path)
-		}
 		real, err := filepath.EvalSymlinks(path)
 		if err != nil || real != path {
 			return d.problem("registries", "expected a regular file at %s", path)
@@ -233,29 +231,42 @@ func (d *declaration) loadRegistries() error {
 		if err != nil || !info.Mode().IsRegular() {
 			return d.problem("registries", "expected a regular file at %s", path)
 		}
-		reg, err := parseDeclaration(path, slices.Collect(maps.Values(registryBlocks)))
+		reg, err := parseDeclaration(path, platformBlocks())
 		if err != nil {
 			return err
 		}
-		for field := range reg.data {
-			if field != block {
-				return reg.problem(field, "%s accepts only %s blocks", name, block)
+		for _, field := range slices.Sorted(maps.Keys(reg.data)) {
+			if !slices.Contains(blocks, field) {
+				return reg.problem(field, "%s accepts only %s blocks", name, strings.Join(blocks, " and "))
 			}
 		}
-		entries := reg.data[block]
-		if entries == nil {
-			entries = map[string]any{}
+		for _, block := range blocks {
+			if _, exists := d.data[block]; exists {
+				return d.problem(block, "declare all %s blocks in %s", block, path)
+			}
+			entries := reg.data[block]
+			if entries == nil {
+				entries = map[string]any{}
+			}
+			d.data[block] = entries
 		}
-		d.data[block] = entries
 		maps.Copy(d.positions, reg.positions)
 	}
 	return nil
 }
 
+func platformBlocks() []string {
+	var allowed []string
+	for _, blocks := range registryBlocks {
+		allowed = append(allowed, blocks...)
+	}
+	return allowed
+}
+
 func readDeclaration(path, typ string) (*declaration, error) {
 	allowed := []string{"deployment", "job", "resource"}
 	if typ == "platform" {
-		allowed = slices.Collect(maps.Values(registryBlocks))
+		allowed = platformBlocks()
 	}
 	d, err := parseDeclaration(path, allowed)
 	if err != nil {

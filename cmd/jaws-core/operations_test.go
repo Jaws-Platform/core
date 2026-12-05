@@ -64,7 +64,7 @@ func TestServiceGrantsAcrossEnrollments(t *testing.T) {
 	f := ownerFixture(t)
 	enroll := filepath.Join(f.root, "platform/registries/onboarding.hcl")
 	accts := filepath.Join(f.root, "platform/registries/accounts.hcl")
-	write(t, accts, read(t, accts)+"\n"+`account "dev-two" { aws_account_id = "555555555555" }
+	write(t, accts, read(t, accts)+"\n"+`account "dev-two" { aws_account_id = "777777777777" }
 account "prod-two" { aws_account_id = "666666666666" }
 `)
 	original := read(t, enroll)

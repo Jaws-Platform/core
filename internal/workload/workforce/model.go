@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Jaws-Platform/core/internal/workload/awsorganization"
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
 )
 
@@ -54,16 +55,8 @@ type Source struct {
 	OU    []string `json:"ou_path,omitempty"`
 }
 
-type Account struct {
-	State string
-	// Ancestors starts with the organization root and ends at the immediate parent.
-	Ancestors []string
-}
-
-type OU struct {
-	ParentID string
-	Name     string
-}
+type Account = awsorganization.Account
+type OU = awsorganization.OU
 
 type User struct {
 	Username string
@@ -164,14 +157,5 @@ func validOwner(owner string) bool {
 
 // AuthorizeReader checks the STS identity before reading organization or directory data.
 func (b Binding) AuthorizeReader(caller string) error {
-	role, _ := arn.Parse(b.ReaderRoleARN)
-	identity, err := arn.Parse(caller)
-	name := role.Resource[strings.LastIndexByte(role.Resource, '/')+1:]
-	parts := strings.Split(identity.Resource, "/")
-	if err != nil || identity.Service != "sts" || identity.Partition != role.Partition ||
-		identity.AccountID != b.ManagementID || len(parts) != 3 || parts[0] != "assumed-role" ||
-		parts[1] != name || parts[2] == "" {
-		return fmt.Errorf("AWS caller does not match the bound owner preview role")
-	}
-	return nil
+	return awsorganization.AuthorizeReader(b.ReaderRoleARN, caller)
 }

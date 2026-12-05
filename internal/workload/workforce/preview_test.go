@@ -54,10 +54,10 @@ func initialPreview() (config.WorkforcePolicy, Binding, Snapshot) {
 	actual := Snapshot{
 		OrganizationID: b.OrganizationID, ManagementID: manager, InstanceARN: b.InstanceARN, StoreID: b.StoreID, RootID: "root",
 		Accounts: map[string]Account{
-			dev:     {"ACTIVE", []string{"root", "engineering"}},
-			prod:    {"ACTIVE", []string{"root", "engineering", "services"}},
-			manager: {"ACTIVE", []string{"root"}},
-			other:   {"ACTIVE", []string{"root"}},
+			dev:     {State: "ACTIVE", Ancestors: []string{"root", "engineering"}},
+			prod:    {State: "ACTIVE", Ancestors: []string{"root", "engineering", "services"}},
+			manager: {State: "ACTIVE", Ancestors: []string{"root"}},
+			other:   {State: "ACTIVE", Ancestors: []string{"root"}},
 		},
 		OUs: map[string]OU{
 			"engineering": {ParentID: "root", Name: "Engineering"},
@@ -133,8 +133,8 @@ func TestOUAndAccountOverlapThenAccountMove(t *testing.T) {
 	}
 	key := AssignmentKey{prod, readSet, team}
 	b.Assignments = append(b.Assignments, RecordedAssignment{key, JawsOwner, []Source{{"ou", "example", []string{"Engineering"}}}})
-	a.Accounts[prod] = Account{"ACTIVE", []string{"root", "sales"}}
-	a.OUs["sales"] = OU{"root", "Sales"}
+	a.Accounts[prod] = Account{State: "ACTIVE", Ancestors: []string{"root", "sales"}}
+	a.OUs["sales"] = OU{ParentID: "root", Name: "Sales"}
 	if _, err := Preview(p, "policy", b, a, ""); err == nil || !strings.Contains(err.Error(), "declared placement") {
 		t.Fatalf("stale placement accepted: %v", err)
 	}
@@ -199,7 +199,7 @@ func TestPreviewRejectsUnverifiedBindings(t *testing.T) {
 func TestEnrollmentChangesOrganizationGrantScope(t *testing.T) {
 	p, b, a := initialPreview()
 	p.Accounts["new-member"] = config.WorkforceAccount{ID: other}
-	a.Accounts[other] = Account{"ACTIVE", []string{"root"}}
+	a.Accounts[other] = Account{State: "ACTIVE", Ancestors: []string{"root"}}
 	r := runPreview(t, p, b, a)
 	if len(r.AssignmentChanges) != 1 || r.AssignmentChanges[0].AccountID != other ||
 		r.AssignmentChanges[0].PrincipalKey != audit || r.AssignmentChanges[0].Sources[0].Scope != "organization" {
