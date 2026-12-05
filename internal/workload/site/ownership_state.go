@@ -90,7 +90,7 @@ func (o *Ownership) load(ctx context.Context, req Request) (ownershipRecord, str
 func (o *Ownership) review(ctx context.Context, req Request) (*ownershipReview, error) {
 	if o == nil {
 		if len(req.Binding.Paths) > 0 {
-			return nil, fmt.Errorf("owned_paths requires a protected ownership store")
+			return nil, fmt.Errorf("this site's publish scope requires a protected ownership store")
 		}
 		return nil, nil
 	}

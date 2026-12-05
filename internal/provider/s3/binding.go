@@ -87,7 +87,7 @@ func ReadBinding(path string, logical config.SiteBinding) (OperatorBinding, erro
 		}
 	}
 	if len(logical.Paths) > 0 && result.Ownership == nil {
-		return OperatorBinding{}, fmt.Errorf("owned_paths requires ownership_state in the S3 binding")
+		return OperatorBinding{}, fmt.Errorf("this site's publish scope requires ownership_state in the S3 binding")
 	}
 	return result, nil
 }

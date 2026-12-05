@@ -278,11 +278,11 @@ Core uses the AWS SDK credential chain. It lists the entire prefix with `s3:List
 
 The report describes observations across multiple requests. Concurrent writers can change the prefix during the scan. Running this preview without `--plan` prints a report and requires only read access to the S3 destination. A listed key that cannot be represented by the contract’s relative file keys, including a directory-marker object ending in a slash, stops the preview and identifies that key.
 
-## Manage site ownership with `owned_paths`
+## Manage site ownership
 
-Use a Core build with Contract v0.10.0 and update both HCL version headers together. The platform owner can set `owned_paths = ["**"]` for a dedicated publish destination, or narrow it with a mix of exact paths and wildcards such as `["index.html", "assets/**"]`. A single `*` stays within one directory level. A whole `**` segment matches across directories. The project still selects its build directory, and Core walks it to find the files.
+Use a Core build with Contract v0.10.0 and update both HCL version headers together. With neither ownership field set, Core manages the site's entire bound publish directory or S3 prefix. Set `owned_paths` to narrow that scope with exact paths and wildcards, such as `["index.html", "assets/**"]`. A single `*` stays within one directory level. A whole `**` segment matches across directories. An explicit legacy `owned_files` list retains its exact grants. The project still selects its build directory, and Core walks it to find the files.
 
-Core reads its protected record on preview and uses it to identify previously published files. A matching destination file that Core never recorded stays in place. A build collision with an unrecorded file, or a recorded file with unexpected bytes, blocks the plan. Core rejects empty builds under `owned_paths`. A saved plan pins the prior record and lists the exact file changes.
+With the default or an explicit `owned_paths` rule, Core reads its protected record on preview and uses it to identify previously published files. A matching destination file that Core never recorded stays in place. A build collision with an unrecorded file, or a recorded file with unexpected bytes, blocks the plan. Core requires a nonempty build in either case. A saved plan pins the prior record and lists the exact file changes.
 
 ```sh
 ./bin/jaws-core preview "${site_args[@]}" --plan "$plan"
@@ -300,7 +300,7 @@ For a local target, Core stores the record beside the publish directory in an op
 }
 ```
 
-For an existing site, seed the record once with the verified live build and its prior `owned_files` allowlist. Keep both `owned_files` and `owned_paths` in a temporary owner configuration during that seed. Verify every build file is covered by the prior allowlist, preview zero origin changes, and apply that plan to initialize the record. Then remove the old list and preview again. An offline `--inventory` preview has only its synthetic inventory. Use the actual target or protected S3 binding to review previously published files.
+For an existing site, seed the record once with the verified live build and its prior `owned_files` allowlist. Set up the protected S3 record location first. For a local target, add `owned_paths = ["**"]` alongside the old list during the seed to enable the record. Verify every build file is covered by the prior allowlist, preview zero origin changes, and apply that plan to initialize the record. Then remove the old list, configure the desired scope, and preview again. An offline `--inventory` preview has only its synthetic inventory. Use the actual target or protected S3 binding to review previously published files.
 
 Core claims the saved plan before writing content and advances the record after verifying the published files and requesting any required CloudFront invalidation. If publication stops, retry the original plan and build with `--resume`. If unexpected origin drift prevents resuming, reconcile the origin and restore the verified pre-publication record through the operator's recovery access before previewing again.
 

@@ -14,7 +14,9 @@ func TestSitePublicationManagesOwnershipAutomatically(t *testing.T) {
 	registry := filepath.Join(filepath.Dir(f.platform), "registries", "sites.hcl")
 	const exact = `owned_files = ["index.html", "assets/site.css"]`
 	const paths = `owned_paths = ["**"]`
-	replace(t, registry, exact, paths)
+	priorRegistry := read(t, registry)
+	replace(t, registry, "  "+exact+"\n", "")
+	defaultRegistry := read(t, registry)
 
 	checkCLI(t, 1, f.local("preview"), "conflict\tindex.html", "retain\tnotes.txt")
 	if _, err := os.Stat(f.plan); !errors.Is(err, os.ErrNotExist) {
@@ -22,7 +24,7 @@ func TestSitePublicationManagesOwnershipAutomatically(t *testing.T) {
 	}
 
 	// The old exact grant can seed the protected state before the owner switches.
-	replace(t, registry, paths, paths+"\n  "+exact)
+	write(t, registry, strings.Replace(priorRegistry, exact, exact+"\n  "+paths, 1))
 	checkCLI(t, 0, f.local("preview"))
 	stateFiles, err := filepath.Glob(filepath.Join(f.root, ".jaws-ownership-*.json"))
 	must(t, err)
@@ -30,7 +32,7 @@ func TestSitePublicationManagesOwnershipAutomatically(t *testing.T) {
 		t.Fatal("preview wrote an ownership record")
 	}
 	checkCLI(t, 0, f.local("publish"), "2 file(s) changed")
-	replace(t, registry, "\n  "+exact, "")
+	write(t, registry, defaultRegistry)
 
 	nested := "assets/generated/site.abc123.css"
 	must(t, os.Remove(filepath.Join(f.artifact, "site/assets/site.css")))
@@ -71,13 +73,33 @@ func TestSitePublicationManagesOwnershipAutomatically(t *testing.T) {
 	checkCLI(t, 1, f.local("preview"), "conflict\t"+nested)
 }
 
-func TestOwnedPathsRejectAnEmptyBuild(t *testing.T) {
+func TestDefaultSiteOwnershipRejectsAnEmptyBuild(t *testing.T) {
 	f := newFixture(t)
 	registry := filepath.Join(filepath.Dir(f.platform), "registries", "sites.hcl")
-	replace(t, registry, `owned_files = ["index.html", "assets/site.css"]`, `owned_paths = ["**"]`)
+	replace(t, registry, "  "+`owned_files = ["index.html", "assets/site.css"]`+"\n", "")
 	must(t, os.Remove(filepath.Join(f.artifact, "site/index.html")))
 	must(t, os.Remove(filepath.Join(f.artifact, "site/assets/site.css")))
-	checkCLI(t, 2, f.local("preview"), "owned_paths requires a nonempty artifact")
+	checkCLI(t, 2, f.local("preview"), "site ownership record requires a nonempty artifact")
+}
+
+func TestExplicitSiteOwnershipKeepsItsScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, grant, index string
+	}{
+		{"narrow paths", `owned_paths = ["index.html"]`, "add"},
+		{"empty exact grant", `owned_files = []`, "conflict"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			registry := filepath.Join(filepath.Dir(f.platform), "registries", "sites.hcl")
+			replace(t, registry, `owned_files = ["index.html", "assets/site.css"]`, tc.grant)
+			must(t, os.Remove(filepath.Join(f.target, "index.html")))
+			checkCLI(t, 1, f.local("preview"), tc.index+"\tindex.html", "conflict\tassets/site.css")
+			if _, err := os.Stat(f.plan); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("out-of-scope build wrote a plan: %v", err)
+			}
+		})
+	}
 }
 
 func TestSiteCommandsKeepManifestOptionsInternal(t *testing.T) {

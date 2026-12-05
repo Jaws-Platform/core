@@ -21,7 +21,7 @@ func (r Request) ownership(build, previous artifact.Inventory) (ownership, error
 		return ownership{keys: r.Binding.Owned}, nil
 	}
 	if len(build) == 0 {
-		return ownership{}, fmt.Errorf("owned_paths requires a nonempty artifact")
+		return ownership{}, fmt.Errorf("publishing with a site ownership record requires a nonempty artifact")
 	}
 	keys := make(map[string]bool, len(r.Binding.Owned))
 	for _, key := range r.Binding.Owned {

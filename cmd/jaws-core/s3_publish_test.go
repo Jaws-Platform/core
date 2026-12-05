@@ -38,7 +38,7 @@ func testReviewedS3PublishAndRefreshRetry(t *testing.T, managed bool) {
 	const statePrefix = "site-state/product-docs.json"
 	if managed {
 		registry := filepath.Join(filepath.Dir(f.platform), "registries", "sites.hcl")
-		replace(t, registry, `owned_files = ["index.html", "assets/site.css"]`, `owned_paths = ["**"]`)
+		replace(t, registry, "  "+`owned_files = ["index.html", "assets/site.css"]`+"\n", "")
 		example = strings.Replace(example, `"region":`, `"ownership_state":{"bucket":"example-platform-state","key":"`+statePrefix+`"},"region":`, 1)
 	}
 	write(t, binding, example)

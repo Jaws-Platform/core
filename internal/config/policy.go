@@ -339,6 +339,10 @@ func (p *Platform) ResolveSite(proj *Project, name string) (SiteBinding, error) 
 	owned := slices.Clone(site.Owned)
 	slices.Sort(owned)
 	paths := slices.Clone(site.Paths)
+	if owned == nil && paths == nil {
+		// An explicit empty owned_files grant remains empty.
+		paths = []string{"**"}
+	}
 	slices.Sort(paths)
 	binding := SiteBinding{Project: proj.Name, Site: alias, URL: site.URL, Directory: op.Inputs["directory"].(string), Owned: owned, Paths: paths}
 	if !proj.legacyOperations() {
