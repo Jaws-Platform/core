@@ -322,7 +322,7 @@ Add `distribution_id` to the six-field operator binding to enable a saved S3 pla
 
 The existing bucket must have versioning enabled, `BucketOwnerEnforced` ownership and Object Lock disabled. Existing owned objects need a current version ID. Replacing an object supports STANDARD storage and SSE-S3 encryption. Core carries forward its serving headers, user metadata and version-specific tags. New keys use the bucket's default encryption. New HTML and extensionless pages require cache revalidation, and other new assets have a one-hour max age.
 
-The bound CloudFront distribution must be enabled, deployed and owned by the expected account. It must serve this HTTPS root URL as its sole alias, with one default cache behavior pointing to the bound regional S3 origin and prefix. Additional cache behaviors, origin failover, staged traffic splits and Lambda@Edge associations are unsupported. The operator is responsible for any installed CloudFront Functions, including directory-index rewrites.
+For a public site, the bound CloudFront distribution must be enabled, deployed and owned by the expected account. It must serve this HTTPS root URL as its sole alias, with one default cache behavior pointing to the bound regional S3 origin and prefix. Additional cache behaviors, origin failover, staged traffic splits and Lambda@Edge associations are unsupported. The operator is responsible for any installed CloudFront Functions, including directory-index rewrites.
 
 ### Publish to an existing private site
 

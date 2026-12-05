@@ -38,7 +38,10 @@ func runS3(command string, o options, req site.Request, build site.Build, out io
 		if err != nil {
 			return 2, err
 		}
-		tracked = &site.Ownership{Store: store, Target: site.OwnershipTarget{S3: &dest}}
+		// Edge reviews can be updated while the same publisher retains the origin.
+		origin := dest
+		origin.PrivateEdgeETag = ""
+		tracked = &site.Ownership{Store: store, Target: site.OwnershipTarget{S3: &origin}}
 	}
 	location := "s3://" + dest.Bucket + "/" + dest.Prefix
 	if o.plan == "" {

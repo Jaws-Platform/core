@@ -23,7 +23,7 @@ const demoDistribution = `<Distribution><Id>EXAMPLE123</Id><ARN>arn:aws:cloudfro
 func TestReviewedS3PublishAndRefreshRetry(t *testing.T) {
 	t.Run("exact ownership", func(t *testing.T) { testReviewedS3PublishAndRefreshRetry(t, false, false) })
 	t.Run("automatic ownership", func(t *testing.T) { testReviewedS3PublishAndRefreshRetry(t, true, false) })
-	t.Run("private site", func(t *testing.T) { testReviewedS3PublishAndRefreshRetry(t, false, true) })
+	t.Run("private site", func(t *testing.T) { testReviewedS3PublishAndRefreshRetry(t, true, true) })
 }
 
 func privateDistribution() string {
@@ -237,6 +237,13 @@ func testReviewedS3PublishAndRefreshRetry(t *testing.T, managed, private bool) {
 		checkCLI(t, 2, f.args("preview", nextArgs...), "unfinished publication")
 	}
 	checkCLI(t, 0, f.args("publish", append(args, "--resume")...), "0 file(s) changed", "I-TEST", "InProgress")
+	if private {
+		mu.Lock()
+		edgeETag = "UPDATED"
+		mu.Unlock()
+		replace(t, binding, `"private_edge_etag":"TESTETAG"`, `"private_edge_etag":"UPDATED"`)
+		checkCLI(t, 2, f.args("publish", args...), "plan does not match")
+	}
 	if managed {
 		checkCLI(t, 0, f.args("preview", nextArgs...), "unchanged\tindex.html", "retain\tnotes.txt")
 		mu.Lock()
