@@ -17,6 +17,16 @@ type ownership struct {
 }
 
 func (r Request) ownership(build, previous artifact.Inventory) (ownership, error) {
+	if r.Binding.Private {
+		if build["index.html"] == "" {
+			return ownership{}, fmt.Errorf("private-site artifact requires index.html")
+		}
+		for _, key := range append(artifact.Keys(build, previous), r.Binding.Owned...) {
+			if key == "files" || strings.HasPrefix(key, "files/") {
+				return ownership{}, fmt.Errorf("private-site publisher cannot own the reserved mirror path %q", key)
+			}
+		}
+	}
 	if len(r.Binding.Paths) == 0 {
 		return ownership{keys: r.Binding.Owned}, nil
 	}

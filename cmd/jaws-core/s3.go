@@ -50,7 +50,11 @@ func runS3(command string, o options, req site.Request, build site.Build, out io
 		}
 		return showPreview(out, preview, "S3", logical, o.deployment, location)
 	}
-	dist, err := cloudfront.Verify(ctx, cfg, cloudfront.Binding{DistributionID: dest.DistributionID, ExpectedOwner: dest.Owner, URL: logical.URL, Bucket: dest.Bucket, Prefix: dest.Prefix, Region: dest.Region})
+	dist, err := cloudfront.Verify(ctx, cfg, cloudfront.Binding{
+		DistributionID: dest.DistributionID, ExpectedOwner: dest.Owner, URL: logical.URL,
+		Bucket: dest.Bucket, Prefix: dest.Prefix, Region: dest.Region,
+		PrivateEdgeETag: dest.PrivateEdgeETag, MirrorRoutes: logical.Mirrors,
+	})
 	if err != nil {
 		return 2, err
 	}

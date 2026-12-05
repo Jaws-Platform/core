@@ -1,4 +1,4 @@
-// Package site owns the public-site workload, including ownership, preview and recovery.
+// Package site owns site publication, including ownership, preview and recovery.
 package site
 
 import (

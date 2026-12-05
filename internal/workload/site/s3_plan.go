@@ -13,11 +13,12 @@ import (
 
 // S3Destination identifies the origin and cache authorized by the operator binding.
 type S3Destination struct {
-	Bucket         string `json:"bucket"`
-	Prefix         string `json:"prefix"`
-	Region         string `json:"region"`
-	Owner          string `json:"expected_bucket_owner"`
-	DistributionID string `json:"distribution_id"`
+	Bucket          string `json:"bucket"`
+	Prefix          string `json:"prefix"`
+	Region          string `json:"region"`
+	Owner           string `json:"expected_bucket_owner"`
+	DistributionID  string `json:"distribution_id"`
+	PrivateEdgeETag string `json:"private_edge_etag,omitempty"`
 }
 
 type ObjectVersion struct {

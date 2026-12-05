@@ -61,6 +61,11 @@ func (f *writeFixture) GetObjectLockConfiguration(_ context.Context, p *awsS3.Ge
 	f.bound(p.Bucket, p.ExpectedBucketOwner)
 	return &awsS3.GetObjectLockConfigurationOutput{}, f.lockErr
 }
+func (f *writeFixture) GetPublicAccessBlock(_ context.Context, p *awsS3.GetPublicAccessBlockInput, _ ...func(*awsS3.Options)) (*awsS3.GetPublicAccessBlockOutput, error) {
+	f.bound(p.Bucket, p.ExpectedBucketOwner)
+	f.t.Fatal("public binding inspected the private-site public access block")
+	return nil, nil
+}
 func (f *writeFixture) GetObject(ctx context.Context, p *awsS3.GetObjectInput, opts ...func(*awsS3.Options)) (*awsS3.GetObjectOutput, error) {
 	result, err := f.fakeS3.GetObject(ctx, p, opts...)
 	if err != nil {
