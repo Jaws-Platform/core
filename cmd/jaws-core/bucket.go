@@ -113,9 +113,12 @@ type bucketRequest struct {
 
 func runBucket(ctx context.Context, args []string, out, stderr io.Writer, open bucketOpener) error {
 	if len(args) == 0 {
-		return errors.New("usage: jaws-core bucket {bootstrap|preview|digest|apply|review-release|release} [options]")
+		return errors.New("usage: jaws-core bucket {bootstrap|preview|digest|apply|review-adoption|review-release|release} [options]")
 	}
 	command := args[0]
+	if command == "review-adoption" {
+		return reviewBucketAdoption(args[1:], out, stderr)
+	}
 	if command == "digest" {
 		return reviewedDigest(args[1:], out, stderr)
 	}
