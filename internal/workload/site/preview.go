@@ -2,6 +2,7 @@
 package site
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"slices"
@@ -55,32 +56,45 @@ type Preview struct {
 	Blocked, Removals bool
 }
 
-func previewChanges(binding config.SiteBinding, build Build, before artifact.Inventory) (Preview, artifact.Inventory, error) {
+func previewBuild(req Request, build Build, review *ownershipReview) (artifact.Inventory, ownership, error) {
 	hashes, err := build.Snapshot()
 	if err != nil {
-		return Preview{}, nil, err
+		return nil, ownership{}, err
 	}
-	result := Preview{Changes: compare(hashes, before, binding.Owned)}
+	scope, err := req.ownership(hashes, review.previousFiles())
+	return hashes, scope, err
+}
+
+func previewChanges(build, before artifact.Inventory, scope ownership) Preview {
+	result := Preview{Changes: compare(build, before, scope)}
 	for _, c := range result.Changes {
 		result.Blocked = result.Blocked || c.Action == "conflict"
 		result.Removals = result.Removals || c.Action == "remove"
 	}
-	return result, hashes, nil
+	return result
 }
 
-func PreviewTarget(req Request, build Build, target Target, planPath string) (Preview, error) {
+func PreviewTarget(ctx context.Context, req Request, build Build, target Target, tracked *Ownership, planPath string) (Preview, error) {
+	review, err := tracked.review(ctx, req)
+	if err != nil {
+		return Preview{}, err
+	}
+	hashes, scope, err := previewBuild(req, build, review)
+	if err != nil {
+		return Preview{}, err
+	}
 	before, err := target.Snapshot()
 	if err != nil {
 		return Preview{}, err
 	}
-	result, hashes, err := previewChanges(req.Binding, build, before)
-	if err == nil && !result.Blocked {
-		err = writePlan(planPath, plan{req.context(target), before, hashes})
+	result := previewChanges(hashes, before, scope)
+	if !result.Blocked {
+		err = writePlan(planPath, plan{Context: req.context(target), Before: before, Build: hashes, Ownership: review})
 	}
 	return result, err
 }
 
-func PreviewInventory(binding config.SiteBinding, build Build, path string) (Preview, error) {
+func PreviewInventory(req Request, build Build, path string) (Preview, error) {
 	var source struct {
 		Destination string             `json:"destination"`
 		Files       artifact.Inventory `json:"files"`
@@ -88,26 +102,30 @@ func PreviewInventory(binding config.SiteBinding, build Build, path string) (Pre
 	if err := jsonrecord.Read(path, &source); err != nil {
 		return Preview{}, err
 	}
-	if source.Destination != binding.Site {
-		return Preview{}, fmt.Errorf("inventory.destination must match %q", binding.Site)
+	if source.Destination != req.Binding.Site {
+		return Preview{}, fmt.Errorf("inventory.destination must match %q", req.Binding.Site)
 	}
 	if err := source.Files.Validate(); err != nil {
 		return Preview{}, err
 	}
-	result, _, err := previewChanges(binding, build, source.Files)
-	return result, err
+	hashes, scope, err := previewBuild(req, build, nil)
+	if err != nil {
+		return Preview{}, err
+	}
+	return previewChanges(hashes, source.Files, scope), nil
 }
 
 type Change struct{ Action, Key string }
 
-func compare(build, before artifact.Inventory, owned []string) []Change {
+func compare(build, before artifact.Inventory, scope ownership) []Change {
 	allowed := map[string]bool{}
-	for _, key := range owned {
+	for _, key := range scope.keys {
 		allowed[key] = true
 	}
 	var changes []Change
 	for _, key := range artifact.Keys(build, before) {
 		desired, current := build[key], before[key]
+		previous, guarded := scope.pathBefore[key]
 		action := "overwrite"
 		switch {
 		case !allowed[key]:
@@ -115,6 +133,8 @@ func compare(build, before artifact.Inventory, owned []string) []Change {
 			if desired != "" {
 				action = "conflict"
 			}
+		case guarded && current != "" && current != previous:
+			action = "conflict"
 		case desired == "":
 			action = "remove"
 		case current == "":
@@ -134,18 +154,27 @@ type Observation struct {
 	Other []string
 }
 
-func PreviewObservation(binding config.SiteBinding, build Build, observed Observation) (Preview, error) {
-	result, hashes, err := previewChanges(binding, build, observed.Owned)
+func PreviewObservation(ctx context.Context, req Request, build Build, tracked *Ownership, observe func([]string) (Observation, error)) (Preview, error) {
+	review, err := tracked.review(ctx, req)
 	if err != nil {
 		return Preview{}, err
 	}
+	hashes, scope, err := previewBuild(req, build, review)
+	if err != nil {
+		return Preview{}, err
+	}
+	observed, err := observe(scope.keys)
+	if err != nil {
+		return Preview{}, err
+	}
+	result := previewChanges(hashes, observed.Owned, scope)
 	appendRetained(&result, hashes, observed.Other)
 	return result, nil
 }
 
 func appendRetained(result *Preview, hashes artifact.Inventory, other []string) {
 	for _, key := range other {
-		// An unowned artifact key already has a conflict row from the planner.
+		// A build key outside the publish scope already has a conflict row.
 		if _, ok := hashes[key]; !ok {
 			result.Changes = append(result.Changes, Change{"retain", key})
 		}

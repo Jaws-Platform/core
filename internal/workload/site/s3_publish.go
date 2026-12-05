@@ -19,7 +19,11 @@ import (
 type S3Result struct {
 	Changed   int
 	RefreshID string
+	ownership *ownershipUpdate
 }
+
+// RecordOwnership completes the publication after the cache request succeeds.
+func (r S3Result) RecordOwnership(ctx context.Context) error { return r.ownership.finish(ctx) }
 
 func (p s3Plan) check(req Request, dest S3Destination) error {
 	if p.Format != s3PlanFormat || !reflect.DeepEqual(p.Request, req) || p.Destination != dest {
@@ -29,23 +33,20 @@ func (p s3Plan) check(req Request, dest S3Destination) error {
 	if err != nil || len(id) != 16 {
 		return fmt.Errorf("invalid S3 plan ID")
 	}
-	if err := p.Before.check(req.Binding.Owned); err != nil {
-		return err
-	}
 	return p.Build.Validate()
 }
 
 // A recovered changed key may already have its reviewed content. This relies on
 // the operator's exclusive writer window. Unchanged keys always need the exact
 // previewed version, even if their replacement has the same digest.
-func (p s3Plan) checkCurrent(current S3Snapshot, resume bool) error {
-	if err := current.check(p.Request.Binding.Owned); err != nil {
+func (p s3Plan) checkCurrent(current S3Snapshot, keys []string, resume bool) error {
+	if err := current.check(keys); err != nil {
 		return err
 	}
 	if !slices.Equal(current.Other, p.Before.Other) {
 		return fmt.Errorf("retained S3 key set changed; create a fresh preview")
 	}
-	for _, key := range p.Request.Binding.Owned {
+	for _, key := range keys {
 		actual, prior := current.Owned[key], p.Before.Owned[key]
 		if actual == prior {
 			continue
@@ -71,7 +72,7 @@ func publishOrder(c Change) int {
 	return 0
 }
 
-func PublishS3(ctx context.Context, req Request, build Build, dest S3Destination, remote S3Writer, path string, resume bool) (S3Result, error) {
+func PublishS3(ctx context.Context, req Request, build Build, dest S3Destination, remote S3Writer, tracked *Ownership, path string, resume bool) (S3Result, error) {
 	var p s3Plan
 	if err := jsonrecord.Read(path, &p); err != nil {
 		return S3Result{}, err
@@ -79,24 +80,37 @@ func PublishS3(ctx context.Context, req Request, build Build, dest S3Destination
 	if err := p.check(req, dest); err != nil {
 		return S3Result{}, err
 	}
-	actualBuild, err := build.Snapshot()
+	actualBuild, scope, err := previewBuild(req, build, p.Ownership)
 	if err != nil {
 		return S3Result{}, err
 	}
 	if err := verify(actualBuild, p.Build, nil, "artifact"); err != nil {
 		return S3Result{}, err
 	}
-	changes := compare(p.Build, p.Before.digests(), req.Binding.Owned)
+	if err := p.Before.check(scope.keys); err != nil {
+		return S3Result{}, err
+	}
+	changes := compare(p.Build, p.Before.digests(), scope)
 	for _, c := range changes {
 		if c.Action == "conflict" {
-			return S3Result{}, fmt.Errorf("unowned artifact file %q", c.Key)
+			return S3Result{}, fmt.Errorf("publisher ownership conflict at %q", c.Key)
 		}
 	}
-	current, err := remote.Snapshot(ctx)
+	update, err := tracked.prepare(ctx, req, p.Ownership, p, p.Build, resume)
 	if err != nil {
 		return S3Result{}, err
 	}
-	if err := p.checkCurrent(current, resume); err != nil {
+	current, err := remote.Snapshot(ctx, scope.keys)
+	if err != nil {
+		return S3Result{}, err
+	}
+	if err := p.checkCurrent(current, scope.keys, resume); err != nil {
+		return S3Result{}, err
+	}
+	if update.completed() {
+		return S3Result{}, verify(current.digests(), p.Build, nil, "published S3 destination")
+	}
+	if err := update.claim(ctx); err != nil {
 		return S3Result{}, err
 	}
 	slices.SortStableFunc(changes, func(a, b Change) int { return publishOrder(a) - publishOrder(b) })
@@ -143,11 +157,11 @@ func PublishS3(ctx context.Context, req Request, build Build, dest S3Destination
 		}
 		result.Changed++
 	}
-	final, err := remote.Snapshot(ctx)
+	final, err := remote.Snapshot(ctx, scope.keys)
 	if err != nil {
 		return result, err
 	}
-	if err := final.check(req.Binding.Owned); err != nil {
+	if err := final.check(scope.keys); err != nil {
 		return result, err
 	}
 	if !slices.Equal(final.Other, p.Before.Other) {
@@ -159,5 +173,6 @@ func PublishS3(ctx context.Context, req Request, build Build, dest S3Destination
 	if needsRefresh {
 		result.RefreshID = "jaws-" + p.ID
 	}
+	result.ownership = update
 	return result, nil
 }

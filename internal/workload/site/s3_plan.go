@@ -33,7 +33,7 @@ type S3Snapshot struct {
 }
 
 type S3Observer interface {
-	Snapshot(context.Context) (S3Snapshot, error)
+	Snapshot(ctx context.Context, owned []string) (S3Snapshot, error)
 }
 
 // A writer conditionally changes the prior object, checks the staged bytes, and
@@ -51,6 +51,7 @@ type s3Plan struct {
 	Destination S3Destination      `json:"destination"`
 	Before      S3Snapshot         `json:"before"`
 	Build       artifact.Inventory `json:"build"`
+	Ownership   *ownershipReview   `json:"ownership,omitempty"`
 }
 
 const s3PlanFormat = "jaws-site-s3/v1"
@@ -93,18 +94,23 @@ func (s S3Snapshot) check(owned []string) error {
 }
 
 // PlanS3 records a reviewed write plan only for an authorized, conflict-free build.
-func PlanS3(ctx context.Context, req Request, build Build, dest S3Destination, remote S3Observer, path string) (Preview, error) {
-	before, err := remote.Snapshot(ctx)
+func PlanS3(ctx context.Context, req Request, build Build, dest S3Destination, remote S3Observer, tracked *Ownership, path string) (Preview, error) {
+	review, err := tracked.review(ctx, req)
 	if err != nil {
 		return Preview{}, err
 	}
-	if err := before.check(req.Binding.Owned); err != nil {
-		return Preview{}, err
-	}
-	result, hashes, err := previewChanges(req.Binding, build, before.digests())
+	hashes, scope, err := previewBuild(req, build, review)
 	if err != nil {
 		return Preview{}, err
 	}
+	before, err := remote.Snapshot(ctx, scope.keys)
+	if err != nil {
+		return Preview{}, err
+	}
+	if err := before.check(scope.keys); err != nil {
+		return Preview{}, err
+	}
+	result := previewChanges(hashes, before.digests(), scope)
 	appendRetained(&result, hashes, before.Other)
 	if result.Blocked {
 		return result, nil
@@ -113,6 +119,6 @@ func PlanS3(ctx context.Context, req Request, build Build, dest S3Destination, r
 	if _, err := rand.Read(id[:]); err != nil {
 		return Preview{}, err
 	}
-	record := s3Plan{Format: s3PlanFormat, ID: hex.EncodeToString(id[:]), Request: req, Destination: dest, Before: before, Build: hashes}
+	record := s3Plan{Format: s3PlanFormat, ID: hex.EncodeToString(id[:]), Request: req, Destination: dest, Before: before, Build: hashes, Ownership: review}
 	return result, writePlan(path, record)
 }

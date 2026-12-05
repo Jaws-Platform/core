@@ -7,12 +7,10 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 
 	"github.com/Jaws-Platform/core/internal/artifact"
-	"github.com/Jaws-Platform/core/internal/config"
 	"github.com/Jaws-Platform/core/internal/workload/site"
 )
 
@@ -21,17 +19,8 @@ type reader interface {
 	GetObject(context.Context, *awss3.GetObjectInput, ...func(*awss3.Options)) (*awss3.GetObjectOutput, error)
 }
 
-func Observe(ctx context.Context, path string, logical config.SiteBinding) (site.Observation, string, error) {
-	b, err := ReadBinding(path, logical)
-	if err != nil {
-		return site.Observation{}, "", err
-	}
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(b.Region))
-	if err != nil {
-		return site.Observation{}, "", err
-	}
-	observed, err := observe(ctx, awss3.NewFromConfig(cfg), b, logical.Owned)
-	return observed, "s3://" + b.Bucket + "/" + b.Prefix, err
+func Observe(ctx context.Context, cfg aws.Config, b Binding, owned []string) (site.Observation, error) {
+	return observe(ctx, awss3.NewFromConfig(cfg), b, owned)
 }
 
 func observe(ctx context.Context, client reader, b Binding, owned []string) (site.Observation, error) {

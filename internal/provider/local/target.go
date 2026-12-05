@@ -26,16 +26,16 @@ func within(file, dir string) bool {
 	return err == nil && filepath.IsLocal(relative)
 }
 
-// CheckPlanLocation keeps a trusted operator record outside all content trees.
-func CheckPlanLocation(planPath string, trees ...string) error {
-	parent, err := realPath(filepath.Dir(planPath))
+// CheckRecordLocation keeps a trusted operator record outside all content trees.
+func CheckRecordLocation(path, label string, trees ...string) error {
+	parent, err := realPath(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
-	receipt := filepath.Join(parent, filepath.Base(planPath))
+	receipt := filepath.Join(parent, filepath.Base(path))
 	if info, err := os.Lstat(receipt); err == nil {
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("plan must be a regular file")
+			return fmt.Errorf("%s must be a regular file", label)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -46,7 +46,7 @@ func CheckPlanLocation(planPath string, trees ...string) error {
 			return err
 		}
 		if within(receipt, resolved) {
-			return fmt.Errorf("keep the plan outside the target and artifact")
+			return fmt.Errorf("keep the %s outside the target and artifact", label)
 		}
 	}
 	return nil
@@ -64,7 +64,7 @@ func OpenTarget(targetPath, artifactPath, planPath string, publish bool) (site.T
 	if target == filepath.Dir(target) || within(artifact, target) || within(target, artifact) {
 		return nil, fmt.Errorf("choose separate artifact and local target directories")
 	}
-	if err := CheckPlanLocation(planPath, target, artifact); err != nil {
+	if err := CheckRecordLocation(planPath, "plan", target, artifact); err != nil {
 		return nil, err
 	}
 	f, err := openAt(unix.AT_FDCWD, target, true)

@@ -40,7 +40,7 @@ func writer(t *testing.T) (*Target, *writeFixture) {
 		head:    &awsS3.HeadObjectOutput{VersionId: aws.String("old"), ETag: aws.String(`"multipart-etag-2"`), ServerSideEncryption: types.ServerSideEncryptionAes256, ContentType: aws.String("text/html; charset=utf-8"), ContentLanguage: aws.String("en"), CacheControl: aws.String("public, max-age=0, must-revalidate"), Metadata: map[string]string{"origin": "platform"}},
 		tags:    &awsS3.GetObjectTaggingOutput{VersionId: aws.String("old"), TagSet: []types.Tag{{Key: aws.String("a + b"), Value: aws.String("x/y")}}},
 	}
-	return &Target{client: f, binding: fixture, owned: []string{"index.html", "assets/next.css"}}, f
+	return &Target{client: f, binding: fixture}, f
 }
 
 func (f *writeFixture) bound(bucket, owner *string) {
@@ -101,7 +101,7 @@ func (f *writeFixture) DeleteObject(_ context.Context, p *awsS3.DeleteObjectInpu
 }
 func previous(t *testing.T, target *Target) site.ObjectVersion {
 	t.Helper()
-	snapshot, err := target.Snapshot(t.Context())
+	snapshot, err := target.Snapshot(t.Context(), []string{"index.html", "assets/next.css"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestS3RejectsUnsafeWriteBuckets(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			target, f := writer(t)
 			mutate(f)
-			if _, err := target.Snapshot(t.Context()); err == nil {
+			if _, err := target.Snapshot(t.Context(), []string{"index.html"}); err == nil {
 				t.Fatal("accepted unsafe bucket")
 			}
 			if _, err := target.Put(t.Context(), "index.html", nil, "", strings.NewReader("")); err == nil || f.put != nil {

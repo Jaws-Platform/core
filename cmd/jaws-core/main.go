@@ -168,34 +168,44 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 		return 2, err
 	}
 	defer build.Close()
+	req := site.Request{Binding: b, Deployment: o.deployment, Repository: o.repository}
 	if o.s3Binding != "" {
-		return runS3(command, o, b, build, out)
+		return runS3(command, o, req, build, out)
 	}
 	var preview site.Preview
 	location := ""
 	if o.target != "" {
+		ctx := context.Background()
 		target, err := openTarget(o.target, o.artifact, o.plan, command == "publish")
 		if err != nil {
 			return 2, err
 		}
 		defer target.Close()
-		req := site.Request{Binding: b, Deployment: o.deployment, Repository: o.repository}
-		location = target.Identity().Location
+		identity := target.Identity()
+		location = identity.Location
+		var tracked *site.Ownership
+		if len(b.Paths) > 0 {
+			store, err := local.OpenOwnershipStore(identity, o.artifact, o.plan)
+			if err != nil {
+				return 2, err
+			}
+			tracked = &site.Ownership{Store: store, Target: site.OwnershipTarget{Local: &identity}}
+		}
 		if command == "publish" {
-			count, err := site.Publish(req, build, target, o.plan, o.resume)
+			count, err := site.Publish(ctx, req, build, target, tracked, o.plan, o.resume)
 			if err != nil {
 				return 2, err
 			}
 			fmt.Fprintf(out, "Verified local publication of %s/%s: %d file(s) changed\n", b.Project, o.deployment, count)
 			return 0, nil
 		}
-		result, err := site.PreviewTarget(req, build, target, o.plan)
+		result, err := site.PreviewTarget(ctx, req, build, target, tracked, o.plan)
 		if err != nil {
 			return 2, err
 		}
 		preview = result
 	} else {
-		result, err := site.PreviewInventory(b, build, o.inventory)
+		result, err := site.PreviewInventory(req, build, o.inventory)
 		if err != nil {
 			return 2, err
 		}
@@ -214,7 +224,11 @@ func showPreview(out io.Writer, preview site.Preview, label string, b config.Sit
 		fmt.Fprintf(out, "%s\t%s\n", c.Action, c.Key)
 	}
 	if preview.Blocked {
-		fmt.Fprintln(out, "Blocked: the build contains keys outside the publisher's ownership.")
+		if len(b.Paths) == 0 {
+			fmt.Fprintln(out, "Blocked: the build contains keys outside the publisher's ownership.")
+		} else {
+			fmt.Fprintln(out, "Blocked: a file is outside the publisher's ownership, has no previous ownership record, or has changed since that record.")
+		}
 		return 1, nil
 	}
 	if preview.Removals {

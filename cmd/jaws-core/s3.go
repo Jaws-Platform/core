@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/Jaws-Platform/core/internal/config"
 	"github.com/Jaws-Platform/core/internal/provider/cloudfront"
 	"github.com/Jaws-Platform/core/internal/provider/local"
 	"github.com/Jaws-Platform/core/internal/provider/s3"
@@ -13,47 +12,57 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 )
 
-func runS3(command string, o options, logical config.SiteBinding, build site.Build, out io.Writer) (int, error) {
+func runS3(command string, o options, req site.Request, build site.Build, out io.Writer) (int, error) {
 	ctx := context.Background()
-	if o.plan == "" {
-		observation, location, err := s3.Observe(ctx, o.s3Binding, logical)
-		if err != nil {
-			return 2, err
-		}
-		preview, err := site.PreviewObservation(logical, build, observation)
-		if err != nil {
-			return 2, err
-		}
-		return showPreview(out, preview, "S3", logical, o.deployment, location)
-	}
-	if err := local.CheckPlanLocation(o.plan, o.artifact); err != nil {
-		return 2, err
-	}
-	dest, err := s3.ReadBinding(o.s3Binding, logical)
+	logical := req.Binding
+	binding, err := s3.ReadBinding(o.s3Binding, logical)
 	if err != nil {
 		return 2, err
 	}
-	if dest.DistributionID == "" {
-		return 2, fmt.Errorf("a reviewed S3 publish plan requires distribution_id in the operator binding")
+	dest := binding.Destination
+	if o.plan != "" {
+		if err := local.CheckRecordLocation(o.plan, "plan", o.artifact); err != nil {
+			return 2, err
+		}
+		if dest.DistributionID == "" {
+			return 2, fmt.Errorf("a reviewed S3 publish plan requires distribution_id in the operator binding")
+		}
 	}
 	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(dest.Region))
 	if err != nil {
 		return 2, err
 	}
+	var tracked *site.Ownership
+	if binding.Ownership != nil {
+		store, err := s3.OpenOwnershipStore(ctx, cfg, *binding.Ownership)
+		if err != nil {
+			return 2, err
+		}
+		tracked = &site.Ownership{Store: store, Target: site.OwnershipTarget{S3: &dest}}
+	}
+	location := "s3://" + dest.Bucket + "/" + dest.Prefix
+	if o.plan == "" {
+		preview, err := site.PreviewObservation(ctx, req, build, tracked, func(keys []string) (site.Observation, error) {
+			return s3.Observe(ctx, cfg, dest, keys)
+		})
+		if err != nil {
+			return 2, err
+		}
+		return showPreview(out, preview, "S3", logical, o.deployment, location)
+	}
 	dist, err := cloudfront.Verify(ctx, cfg, cloudfront.Binding{DistributionID: dest.DistributionID, ExpectedOwner: dest.Owner, URL: logical.URL, Bucket: dest.Bucket, Prefix: dest.Prefix, Region: dest.Region})
 	if err != nil {
 		return 2, err
 	}
-	target := s3.NewTarget(cfg, dest, logical)
-	req := site.Request{Binding: logical, Deployment: o.deployment, Repository: o.repository}
+	target := s3.NewTarget(cfg, dest)
 	if command == "preview" {
-		preview, err := site.PlanS3(ctx, req, build, dest, target, o.plan)
+		preview, err := site.PlanS3(ctx, req, build, dest, target, tracked, o.plan)
 		if err != nil {
 			return 2, err
 		}
-		return showPreview(out, preview, "S3", logical, o.deployment, "s3://"+dest.Bucket+"/"+dest.Prefix)
+		return showPreview(out, preview, "S3", logical, o.deployment, location)
 	}
-	result, err := site.PublishS3(ctx, req, build, dest, target, o.plan, o.resume)
+	result, err := site.PublishS3(ctx, req, build, dest, target, tracked, o.plan, o.resume)
 	if err != nil {
 		return 2, err
 	}
@@ -64,6 +73,9 @@ func runS3(command string, o options, logical config.SiteBinding, build site.Bui
 			return 2, fmt.Errorf("origin verified, cache refresh unconfirmed: %w; retry the same plan with --resume", err)
 		}
 		fmt.Fprintf(out, "CloudFront distribution %s, invalidation %s: %s\n", dest.DistributionID, refresh.ID, refresh.Status)
+	}
+	if err := result.RecordOwnership(ctx); err != nil {
+		return 2, err
 	}
 	return 0, nil
 }
