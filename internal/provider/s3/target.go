@@ -20,6 +20,7 @@ type writerClient interface {
 	GetBucketVersioning(context.Context, *awss3.GetBucketVersioningInput, ...func(*awss3.Options)) (*awss3.GetBucketVersioningOutput, error)
 	GetBucketOwnershipControls(context.Context, *awss3.GetBucketOwnershipControlsInput, ...func(*awss3.Options)) (*awss3.GetBucketOwnershipControlsOutput, error)
 	GetObjectLockConfiguration(context.Context, *awss3.GetObjectLockConfigurationInput, ...func(*awss3.Options)) (*awss3.GetObjectLockConfigurationOutput, error)
+	GetPublicAccessBlock(context.Context, *awss3.GetPublicAccessBlockInput, ...func(*awss3.Options)) (*awss3.GetPublicAccessBlockOutput, error)
 	HeadObject(context.Context, *awss3.HeadObjectInput, ...func(*awss3.Options)) (*awss3.HeadObjectOutput, error)
 	GetObjectTagging(context.Context, *awss3.GetObjectTaggingInput, ...func(*awss3.Options)) (*awss3.GetObjectTaggingOutput, error)
 	PutObject(context.Context, *awss3.PutObjectInput, ...func(*awss3.Options)) (*awss3.PutObjectOutput, error)
@@ -86,6 +87,17 @@ func (t *Target) checkBucket(ctx context.Context) error {
 	var api smithy.APIError
 	if !errors.As(err, &api) || api.ErrorCode() != "ObjectLockConfigurationNotFoundError" {
 		return fmt.Errorf("inspect bucket Object Lock configuration: %w", err)
+	}
+	if t.binding.PrivateEdgeETag != "" {
+		publicAccess, err := t.client.GetPublicAccessBlock(ctx, &awss3.GetPublicAccessBlockInput{Bucket: bucket, ExpectedBucketOwner: owner})
+		if err != nil {
+			return fmt.Errorf("inspect private bucket public access block: %w", err)
+		}
+		block := publicAccess.PublicAccessBlockConfiguration
+		if block == nil || !aws.ToBool(block.BlockPublicAcls) || !aws.ToBool(block.IgnorePublicAcls) ||
+			!aws.ToBool(block.BlockPublicPolicy) || !aws.ToBool(block.RestrictPublicBuckets) {
+			return fmt.Errorf("private-site requires all four S3 public access blocks")
+		}
 	}
 	return nil
 }

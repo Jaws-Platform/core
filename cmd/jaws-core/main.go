@@ -163,6 +163,9 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 	if err != nil {
 		return 2, err
 	}
+	if b.Private && (o.s3Binding == "" || o.plan == "") {
+		return 2, errors.New("private-site requires an operator-owned --s3-binding and --plan")
+	}
 	build, err := local.OpenBuild(o.artifact, b.Directory)
 	if err != nil {
 		return 2, err

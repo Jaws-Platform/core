@@ -21,13 +21,22 @@ const demoDistribution = `<Distribution><Id>EXAMPLE123</Id><ARN>arn:aws:cloudfro
 <DefaultCacheBehavior><TargetOriginId>docs</TargetOriginId></DefaultCacheBehavior></DistributionConfig></Distribution>`
 
 func TestReviewedS3PublishAndRefreshRetry(t *testing.T) {
-	t.Run("exact ownership", func(t *testing.T) { testReviewedS3PublishAndRefreshRetry(t, false) })
-	t.Run("automatic ownership", func(t *testing.T) { testReviewedS3PublishAndRefreshRetry(t, true) })
+	t.Run("exact ownership", func(t *testing.T) { testReviewedS3PublishAndRefreshRetry(t, false, false) })
+	t.Run("automatic ownership", func(t *testing.T) { testReviewedS3PublishAndRefreshRetry(t, true, false) })
+	t.Run("private site", func(t *testing.T) { testReviewedS3PublishAndRefreshRetry(t, true, true) })
+}
+
+func privateDistribution() string {
+	const auth = `<LambdaFunctionAssociations><Quantity>1</Quantity><Items><LambdaFunctionAssociation><LambdaFunctionARN>arn:aws:lambda:us-east-1:123456789012:function:sign-in:2</LambdaFunctionARN><EventType>viewer-request</EventType><IncludeBody>false</IncludeBody></LambdaFunctionAssociation></Items></LambdaFunctionAssociations>`
+	dist := strings.Replace(demoDistribution, "<Origins><Quantity>1", "<Origins><Quantity>2", 1)
+	dist = strings.Replace(dist, "<S3OriginConfig>", "<OriginAccessControlId>CONTENT</OriginAccessControlId><S3OriginConfig>", 1)
+	dist = strings.Replace(dist, "</Items></Origins>", `<Origin><Id>mirror</Id><DomainName>example-mirror.s3.us-east-1.amazonaws.com</DomainName><OriginAccessControlId>MIRROR</OriginAccessControlId><S3OriginConfig><OriginAccessIdentity></OriginAccessIdentity></S3OriginConfig></Origin></Items></Origins>`, 1)
+	return strings.Replace(dist, "</DefaultCacheBehavior>", auth+`</DefaultCacheBehavior><CacheBehaviors><Quantity>1</Quantity><Items><CacheBehavior><PathPattern>/files/documents/handbook/*</PathPattern><TargetOriginId>mirror</TargetOriginId>`+auth+`</CacheBehavior></Items></CacheBehaviors>`, 1)
 }
 
 // Exercise both real SDK clients. The local HTTP service accepts one conditional
 // creation and drops the first cache acknowledgement after the origin is verified.
-func testReviewedS3PublishAndRefreshRetry(t *testing.T, managed bool) {
+func testReviewedS3PublishAndRefreshRetry(t *testing.T, managed, private bool) {
 	t.Helper()
 	f := newFixture(t)
 	must(t, os.Remove(filepath.Join(f.artifact, "site/assets/site.css")))
@@ -35,6 +44,22 @@ func testReviewedS3PublishAndRefreshRetry(t *testing.T, managed bool) {
 	binding := filepath.Join(f.root, "s3.json")
 	example := read(t, "../../examples/docs-site/s3-binding.json")
 	example = strings.Replace(example, `"region":`, `"distribution_id":"EXAMPLE123","region":`, 1)
+	distribution := demoDistribution
+	var edgeETag string
+	if private {
+		registry := filepath.Join(filepath.Dir(f.platform), "registries", "sites.hcl")
+		replace(t, registry, `owned_files = ["index.html", "assets/site.css"]`, `owned_files = ["index.html", "assets/site.css"]
+  audience = ["staff"]
+  mounts = { documents = { source = "documents/mirror", read_prefixes = ["handbook/"] } }`)
+		pipelines := filepath.Join(filepath.Dir(f.platform), "registries", "pipelines.hcl")
+		replace(t, pipelines, `workload       = "site-publish"`, `workload       = "private-site"`)
+		checkCLI(t, 2, f.local("preview"), "operator-owned --s3-binding")
+		write(t, binding, example)
+		checkCLI(t, 2, f.args("preview", "--plan", f.plan, "--s3-binding", binding), "private_edge_etag")
+		example = strings.Replace(example, `"region":`, `"private_edge_etag":"TESTETAG","region":`, 1)
+		distribution = privateDistribution()
+		edgeETag = "TESTETAG"
+	}
 	const statePrefix = "site-state/product-docs.json"
 	if managed {
 		registry := filepath.Join(filepath.Dir(f.platform), "registries", "sites.hcl")
@@ -58,7 +83,8 @@ func testReviewedS3PublishAndRefreshRetry(t *testing.T, managed bool) {
 		path := r.URL.Path
 		switch {
 		case r.Method == "GET" && strings.HasSuffix(path, "/distribution/EXAMPLE123"):
-			fmt.Fprint(w, demoDistribution)
+			w.Header().Set("ETag", edgeETag)
+			fmt.Fprint(w, distribution)
 			return
 		case r.Method == "POST" && strings.HasSuffix(path, "/distribution/EXAMPLE123/invalidation"):
 			var batch struct {
@@ -138,6 +164,8 @@ func testReviewedS3PublishAndRefreshRetry(t *testing.T, managed bool) {
 		case r.Method == "GET" && query.Has("object-lock"):
 			w.WriteHeader(http.StatusNotFound)
 			fmt.Fprint(w, `<Error><Code>ObjectLockConfigurationNotFoundError</Code><Message>no lock</Message></Error>`)
+		case private && r.Method == "GET" && query.Has("publicAccessBlock"):
+			fmt.Fprint(w, `<PublicAccessBlockConfiguration><BlockPublicAcls>true</BlockPublicAcls><IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>true</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>`)
 		case r.Method == "GET" && query.Get("list-type") == "2" && query.Get("prefix") == "sites/product-docs/":
 			fmt.Fprint(w, `<ListBucketResult><IsTruncated>false</IsTruncated>`)
 			if puts > 0 {
@@ -149,7 +177,8 @@ func testReviewedS3PublishAndRefreshRetry(t *testing.T, managed bool) {
 				t.Errorf("origin write without a prior ownership claim: %+v", state)
 			}
 			b, err := io.ReadAll(r.Body)
-			if err != nil || string(b) != index || r.Header.Get("If-None-Match") != "*" || puts != 0 {
+			if err != nil || string(b) != index || r.Header.Get("If-None-Match") != "*" || puts != 0 ||
+				private && r.Header.Get("Cache-Control") != "private, no-store" {
 				t.Errorf("invalid conditional creation: %v", err)
 				http.Error(w, "conflict", 412)
 				return
@@ -178,13 +207,43 @@ func testReviewedS3PublishAndRefreshRetry(t *testing.T, managed bool) {
 		t.Setenv(key, value)
 	}
 	args := []string{"--s3-binding", binding, "--plan", f.plan}
+	if private {
+		reserved := filepath.Join(f.artifact, "site/files/mirror.txt")
+		must(t, os.MkdirAll(filepath.Dir(reserved), 0755))
+		write(t, reserved, "not deployable")
+		checkCLI(t, 2, f.args("preview", args...), "reserved mirror path")
+		must(t, os.Remove(reserved))
+		mu.Lock()
+		distribution = strings.Replace(distribution, "handbook/*", "ungranted/*", 1)
+		mu.Unlock()
+		checkCLI(t, 2, f.args("preview", args...), "mirror routes disagree")
+		mu.Lock()
+		distribution = privateDistribution()
+		mu.Unlock()
+	}
 	checkCLI(t, 0, f.args("preview", args...), "add\tindex.html", "retain\tnotes.txt")
+	if private {
+		mu.Lock()
+		edgeETag = "DRIFT"
+		mu.Unlock()
+		checkCLI(t, 2, f.args("publish", args...), "reviewed private_edge_etag")
+		mu.Lock()
+		edgeETag = "TESTETAG"
+		mu.Unlock()
+	}
 	checkCLI(t, 2, f.args("publish", args...), "1 file(s) changed", "cache refresh unconfirmed")
 	nextArgs := []string{"--s3-binding", binding, "--plan", filepath.Join(f.root, "next.json")}
 	if managed {
 		checkCLI(t, 2, f.args("preview", nextArgs...), "unfinished publication")
 	}
 	checkCLI(t, 0, f.args("publish", append(args, "--resume")...), "0 file(s) changed", "I-TEST", "InProgress")
+	if private {
+		mu.Lock()
+		edgeETag = "UPDATED"
+		mu.Unlock()
+		replace(t, binding, `"private_edge_etag":"TESTETAG"`, `"private_edge_etag":"UPDATED"`)
+		checkCLI(t, 2, f.args("publish", args...), "plan does not match")
+	}
 	if managed {
 		checkCLI(t, 0, f.args("preview", nextArgs...), "unchanged\tindex.html", "retain\tnotes.txt")
 		mu.Lock()

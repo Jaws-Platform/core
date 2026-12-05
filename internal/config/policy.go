@@ -22,6 +22,9 @@ type Platform struct {
 		Owned    []string `json:"owned_files"`
 		Paths    []string `json:"owned_paths"`
 		Audience []string
+		Mounts   map[string]struct {
+			ReadPrefixes []string `json:"read_prefixes"`
+		}
 	} `json:"site"`
 	Pipelines  map[string]pipeline              `json:"pipeline"`
 	Offerings  map[string]struct{ Kind string } `json:"resource_type"`
@@ -87,6 +90,8 @@ type SiteBinding struct {
 	Directory string   `json:"directory"`
 	Owned     []string `json:"owned_files"`
 	Paths     []string `json:"owned_paths,omitempty"`
+	Private   bool     `json:"private_site,omitempty"`
+	Mirrors   []string `json:"mirror_routes,omitempty"`
 }
 
 func LoadPlatform(path string) (*Platform, error) {
@@ -331,8 +336,9 @@ func (p *Platform) ResolveSite(proj *Project, name string) (SiteBinding, error) 
 	if !ok {
 		return SiteBinding{}, proj.problem("deployment", "no deployment %q", name)
 	}
-	if workload := p.Pipelines[op.Pipeline].Workload; workload != "site-publish" {
-		return SiteBinding{}, proj.problem("deployment."+name, "%q is design-only; Core supports public site-publish only", workload)
+	workload := p.Pipelines[op.Pipeline].Workload
+	if workload != "site-publish" && workload != "private-site" {
+		return SiteBinding{}, proj.problem("deployment."+name, "%q is design-only for site publishing", workload)
 	}
 	alias := p.Onboarding[proj.Name].Site
 	site := p.Sites[alias]
@@ -345,6 +351,18 @@ func (p *Platform) ResolveSite(proj *Project, name string) (SiteBinding, error) 
 	}
 	slices.Sort(paths)
 	binding := SiteBinding{Project: proj.Name, Site: alias, URL: site.URL, Directory: op.Inputs["directory"].(string), Owned: owned, Paths: paths}
+	if workload == "private-site" {
+		binding.Private = true
+		for _, mount := range slices.Sorted(maps.Keys(site.Mounts)) {
+			for _, prefix := range site.Mounts[mount].ReadPrefixes {
+				if !strings.HasSuffix(prefix, "/") || strings.ContainsAny(prefix, "*?%") || artifact.ValidateKey(strings.TrimSuffix(prefix, "/")) != nil {
+					return SiteBinding{}, p.problem("site."+alias+".mounts."+mount, "expected a literal directory prefix ending in /")
+				}
+				binding.Mirrors = append(binding.Mirrors, "/files/"+mount+"/"+prefix+"*")
+			}
+		}
+		slices.Sort(binding.Mirrors)
+	}
 	if !proj.legacyOperations() {
 		binding.Pipeline = op.Pipeline
 	}

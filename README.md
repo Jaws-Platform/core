@@ -322,7 +322,23 @@ Add `distribution_id` to the six-field operator binding to enable a saved S3 pla
 
 The existing bucket must have versioning enabled, `BucketOwnerEnforced` ownership and Object Lock disabled. Existing owned objects need a current version ID. Replacing an object supports STANDARD storage and SSE-S3 encryption. Core carries forward its serving headers, user metadata and version-specific tags. New keys use the bucket's default encryption. New HTML and extensionless pages require cache revalidation, and other new assets have a one-hour max age.
 
-The bound CloudFront distribution must be enabled, deployed and owned by the expected account. It must serve this HTTPS root URL as its sole alias, with one default cache behavior pointing to the bound regional S3 origin and prefix. Additional cache behaviors, origin failover, staged traffic splits and Lambda@Edge associations are unsupported. The operator is responsible for any installed CloudFront Functions, including directory-index rewrites.
+For a public site, the bound CloudFront distribution must be enabled, deployed and owned by the expected account. It must serve this HTTPS root URL as its sole alias, with one default cache behavior pointing to the bound regional S3 origin and prefix. Additional cache behaviors, origin failover, staged traffic splits and Lambda@Edge associations are unsupported. The operator is responsible for any installed CloudFront Functions, including directory-index rewrites.
+
+### Publish to an existing private site
+
+Enroll the project in a `private-site` pipeline that delegates `directory`. Declare the audience and mirror grants in the owner registry. For example, a private site may grant the staff audience access to `/files/documents/handbook/*`:
+
+```hcl
+site "staff-portal" {
+  url      = "https://staff.example.com/"
+  audience = ["staff"]
+  mounts   = { documents = { source = "company-documents/mirror", read_prefixes = ["handbook/"] } }
+}
+```
+
+Use `--s3-binding` and `--plan` for both preview and publish. Add `private_edge_etag` to the complete S3 binding and set it to the ETag from a trusted `GetDistribution` response for the reviewed configuration. Core checks the ETag, the default content origin, S3 origin access controls, a versioned viewer-request Lambda on each route, and exact agreement between the ordered mirror routes and the owner grants. The operator reviews the Lambda, audience and mirror permissions and verifies the serving behavior before relying on the binding. A change to the distribution requires review of the new ETag and a fresh plan.
+
+The private origin must have all four S3 public access blocks. The artifact must contain `index.html` and reserves `files` and `files/` for mirrors. Core publishes only to the bound content prefix, sets `Cache-Control: private, no-store` on uploaded objects, and refreshes the site's distribution if content changes. The publisher needs `s3:GetBucketPublicAccessBlock` on the content bucket in addition to the usual permissions below. Give publisher credentials access only to the site's content and its ownership record.
 
 **Give the publisher an exclusive window.** Pause other writers to the prefix, wait for in-flight work, and hold the routing configuration steady from preview through completion or recovery. S3 operations are conditional per object. Readers can see a mixed release during the update. Protect the binding and plan in the operator workspace. The repository URL must match the project's enrollment. The AWS role determines which cloud operations the runner may perform.
 

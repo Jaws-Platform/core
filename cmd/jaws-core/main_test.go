@@ -223,7 +223,7 @@ func TestPrivateSitePreview(t *testing.T) {
 	f.project = f.root + "/projects/handbook.hcl"
 	args := f.args("preview", "--inventory", f.inventory)
 	args[slices.Index(args, "--repository")+1] = "https://gitlab.com/example-org/staff-handbook"
-	checkCLI(t, 2, args, "design-only")
+	checkCLI(t, 2, args, "private-site requires an operator-owned --s3-binding and --plan")
 }
 
 func TestPublishAndRemoval(t *testing.T) {

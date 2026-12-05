@@ -57,7 +57,18 @@ func ReadBinding(path string, logical config.SiteBinding) (OperatorBinding, erro
 	if hasDistribution && (distribution == nil || *distribution == "") {
 		return OperatorBinding{}, fmt.Errorf("distribution_id must be a nonempty string")
 	}
-	if len(fields) != 6 && !(hasDistribution && len(fields) == 7) {
+	etag, hasPrivateEdge := fields["private_edge_etag"]
+	if hasPrivateEdge != logical.Private || (hasPrivateEdge && (etag == nil || strings.TrimSpace(*etag) == "" || !hasDistribution)) {
+		return OperatorBinding{}, fmt.Errorf("private-site requires distribution_id and a private_edge_etag, reserved for a private-site binding")
+	}
+	expectedFields := 6
+	if hasDistribution {
+		expectedFields++
+	}
+	if hasPrivateEdge {
+		expectedFields++
+	}
+	if len(fields) != expectedFields {
 		return OperatorBinding{}, fmt.Errorf("unexpected fields in S3 binding")
 	}
 	if *fields["site"] != logical.Site || *fields["url"] != logical.URL {
@@ -66,6 +77,9 @@ func ReadBinding(path string, logical config.SiteBinding) (OperatorBinding, erro
 	b := Binding{Bucket: *fields["bucket"], Prefix: *fields["prefix"], Owner: *fields["expected_bucket_owner"], Region: *fields["region"]}
 	if hasDistribution {
 		b.DistributionID = *distribution
+	}
+	if hasPrivateEdge {
+		b.PrivateEdgeETag = *etag
 	}
 	if !generalPurposeBucket(b.Bucket) {
 		return OperatorBinding{}, fmt.Errorf("S3 binding requires a general-purpose bucket name")

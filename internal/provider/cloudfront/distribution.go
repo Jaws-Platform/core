@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +21,8 @@ import (
 // Binding joins the authorized S3 site to the platform's CloudFront distribution.
 type Binding struct {
 	DistributionID, ExpectedOwner, URL, Bucket, Prefix, Region string
+	PrivateEdgeETag                                            string
+	MirrorRoutes                                               []string
 }
 
 type controlPlane interface {
@@ -77,17 +81,23 @@ func (d *Distribution) verify(ctx context.Context) error {
 	if aws.ToBool(config.Staging) || aws.ToString(config.ContinuousDeploymentPolicyId) != "" || config.TenantConfig != nil || (config.ConnectionMode != "" && config.ConnectionMode != types.ConnectionModeDirect) {
 		return errors.New("CloudFront binding requires a single production distribution")
 	}
-	if config.CacheBehaviors != nil && (len(config.CacheBehaviors.Items) != 0 || aws.ToInt32(config.CacheBehaviors.Quantity) != 0) {
-		return errors.New("CloudFront binding requires a single default cache behavior")
-	}
 	if config.OriginGroups != nil && (len(config.OriginGroups.Items) != 0 || aws.ToInt32(config.OriginGroups.Quantity) != 0) {
 		return errors.New("CloudFront origin failover is unsupported for this site binding")
 	}
-	if config.Origins == nil || aws.ToInt32(config.Origins.Quantity) != 1 || len(config.Origins.Items) != 1 || config.DefaultCacheBehavior == nil {
-		return errors.New("CloudFront binding requires a single origin and default cache behavior")
+	if config.Origins == nil || len(config.Origins.Items) == 0 || int(aws.ToInt32(config.Origins.Quantity)) != len(config.Origins.Items) || config.DefaultCacheBehavior == nil {
+		return errors.New("CloudFront binding requires an origin and default cache behavior")
 	}
-	origin := config.Origins.Items[0]
-	if aws.ToString(origin.Id) == "" || aws.ToString(origin.Id) != aws.ToString(config.DefaultCacheBehavior.TargetOriginId) {
+	origins := make(map[string]types.Origin, len(config.Origins.Items))
+	for _, origin := range config.Origins.Items {
+		id := aws.ToString(origin.Id)
+		if _, exists := origins[id]; id == "" || exists {
+			return errors.New("CloudFront distribution has missing or duplicate origin IDs")
+		}
+		origins[id] = origin
+	}
+	contentID := aws.ToString(config.DefaultCacheBehavior.TargetOriginId)
+	origin, ok := origins[contentID]
+	if !ok {
 		return errors.New("CloudFront default cache behavior must target the bound origin")
 	}
 	domain := b.Bucket + ".s3." + b.Region + "." + suffix
@@ -98,6 +108,15 @@ func (d *Distribution) verify(ctx context.Context) error {
 	if !strings.EqualFold(aws.ToString(origin.DomainName), domain) || aws.ToString(origin.OriginPath) != originPath || origin.CustomOriginConfig != nil || origin.VpcOriginConfig != nil {
 		return fmt.Errorf("CloudFront origin must match %s%s", domain, originPath)
 	}
+	if b.PrivateEdgeETag != "" {
+		if aws.ToString(resp.ETag) != b.PrivateEdgeETag {
+			return errors.New("CloudFront configuration differs from the reviewed private_edge_etag")
+		}
+		return verifyPrivateRoutes(b, config, origins, contentID)
+	}
+	if len(origins) != 1 || (config.CacheBehaviors != nil && (len(config.CacheBehaviors.Items) != 0 || aws.ToInt32(config.CacheBehaviors.Quantity) != 0)) {
+		return errors.New("CloudFront public site binding requires a single origin and default cache behavior")
+	}
 	if lambdas := config.DefaultCacheBehavior.LambdaFunctionAssociations; lambdas != nil && (aws.ToInt32(lambdas.Quantity) != 0 || len(lambdas.Items) != 0) {
 		return errors.New("CloudFront Lambda@Edge associations are unsupported for this site binding")
 	}
@@ -105,6 +124,57 @@ func (d *Distribution) verify(ctx context.Context) error {
 	// V1 index.html rewrite). Checking a configured origin does not audit custom
 	// edge code or ensure that bad operator configuration cannot redirect traffic.
 	return nil
+}
+
+func verifyPrivateRoutes(b Binding, config *types.DistributionConfig, origins map[string]types.Origin, contentID string) error {
+	content := origins[contentID]
+	if !privateS3Origin(content) {
+		return errors.New("CloudFront private content origin requires S3 origin access control")
+	}
+	auth := viewerRequestLambda(config.DefaultCacheBehavior.LambdaFunctionAssociations)
+	nameVersion, ok := strings.CutPrefix(auth, "arn:aws:lambda:us-east-1:"+b.ExpectedOwner+":function:")
+	name, version, qualified := strings.Cut(nameVersion, ":")
+	number, err := strconv.ParseUint(version, 10, 64)
+	if !ok || !qualified || name == "" || err != nil || number == 0 {
+		return errors.New("CloudFront private default behavior requires a versioned viewer-request Lambda in the expected account")
+	}
+	var routes []string
+	if behaviors := config.CacheBehaviors; behaviors != nil {
+		if int(aws.ToInt32(behaviors.Quantity)) != len(behaviors.Items) {
+			return errors.New("CloudFront returned incomplete private cache behaviors")
+		}
+		for _, behavior := range behaviors.Items {
+			origin := origins[aws.ToString(behavior.TargetOriginId)]
+			if !privateS3Origin(origin) || strings.EqualFold(aws.ToString(origin.DomainName), aws.ToString(content.DomainName)) {
+				return errors.New("CloudFront private mirror route requires a separate S3 origin with origin access control")
+			}
+			if viewerRequestLambda(behavior.LambdaFunctionAssociations) != auth {
+				return errors.New("CloudFront private mirror routes must use the default viewer-request Lambda")
+			}
+			routes = append(routes, "/"+strings.TrimPrefix(aws.ToString(behavior.PathPattern), "/"))
+		}
+	}
+	slices.Sort(routes)
+	if !slices.Equal(routes, b.MirrorRoutes) {
+		return errors.New("CloudFront private mirror routes disagree with the platform reader grants")
+	}
+	return nil
+}
+
+func privateS3Origin(origin types.Origin) bool {
+	return origin.S3OriginConfig != nil && origin.CustomOriginConfig == nil && origin.VpcOriginConfig == nil &&
+		aws.ToString(origin.OriginAccessControlId) != ""
+}
+
+func viewerRequestLambda(associations *types.LambdaFunctionAssociations) string {
+	if associations == nil || aws.ToInt32(associations.Quantity) != 1 || len(associations.Items) != 1 {
+		return ""
+	}
+	lambda := associations.Items[0]
+	if lambda.EventType != types.EventTypeViewerRequest || aws.ToBool(lambda.IncludeBody) {
+		return ""
+	}
+	return aws.ToString(lambda.LambdaFunctionARN)
 }
 
 type Invalidation struct{ ID, Status string }
