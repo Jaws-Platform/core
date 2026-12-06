@@ -392,3 +392,33 @@ With `ownership_state`, preview and publish also need `s3:GetBucketVersioning` o
 ## Provision a governed private bucket
 
 A storage-only project can declare a logical bucket with `uses` and `environment`. Platform onboarding grants the offering, environments, optional case-sensitive names and one `s3-bucket` ceiling across the project. A new physical bucket starts with the logical label, or with the onboarding `name_prefix` and a hyphen followed by the label. The project-wide prefix applies to future allocations. Core binds existing IAM roles, tooling stores and site origins by their owner-supplied identifiers. Project worker and role creation belongs to the service tooling implementation. `bucket preview` shows the physical target, access roles, protected stores, effective policy revision and dependency pins. The trusted executor applies the reviewed operation and returns the binding after checking S3. [Operator setup, approval, retry and retention](examples/private-bucket/README.md)
+
+### Publish a private mirror
+
+The `private-mirror` job in Contract v0.10.0 uses owner-approved directory
+prefixes and one logical write destination. In a trusted checkout of the
+enrolled repository, preview the original regular-file blobs at a full Git
+commit. The owner supplies a private binding such as
+`{"destination":"records-archive","bucket":"example-records-archive","region":"us-east-1","expected_bucket_owner":"123456789012"}`.
+The physical bucket must be private and versioned. Keep the binding and saved
+plan in the operator workspace.
+
+```sh
+jaws core mirror preview --platform platform.hcl --project project.hcl \
+  --repository https://github.com/example/records --job mirror \
+  --source ./records --commit "$reviewed_commit" \
+  --s3-binding mirror-binding.json --plan mirror-plan.json
+
+jaws core mirror apply --platform platform.hcl --project project.hcl \
+  --repository https://github.com/example/records --job mirror \
+  --source ./records --commit "$reviewed_commit" \
+  --s3-binding mirror-binding.json --plan mirror-plan.json \
+  --plan-sha256 "$approved_plan_sha256"
+```
+
+Use a read-only identity for previews. Keep the approved plan checksum with the
+protected approval and serialize applies with a single authorized writer. Apply
+checks the current destination versions and conditionally creates or replaces
+only reviewed keys. It preserves destination-only files and prior versions, and
+reports zero removals. In the same exclusive writer window, use `--resume` with
+the original approval to finish a partial apply.

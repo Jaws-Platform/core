@@ -140,7 +140,7 @@ func (t *Target) Put(ctx context.Context, key string, prior *site.ObjectVersion,
 			return site.ObjectVersion{}, fmt.Errorf("%s: %w", key, err)
 		}
 	}
-	if t.binding.PrivateEdgeETag != "" {
+	if t.binding.PrivateEdgeETag != "" || (len(t.mirrorPaths) > 0 && prior == nil) {
 		req.CacheControl = aws.String("private, no-store")
 	}
 	result, err := t.client.PutObject(ctx, req)

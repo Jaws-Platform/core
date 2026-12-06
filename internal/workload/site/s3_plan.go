@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	jsonrecord "github.com/Jaws-Platform/core/internal/record"
 	"io"
 	"slices"
 
@@ -121,5 +122,5 @@ func PlanS3(ctx context.Context, req Request, build Build, dest S3Destination, r
 		return Preview{}, err
 	}
 	record := s3Plan{Format: s3PlanFormat, ID: hex.EncodeToString(id[:]), Request: req, Destination: dest, Before: before, Build: hashes, Ownership: review}
-	return result, writePlan(path, record)
+	return result, jsonrecord.WriteNew(path, record)
 }

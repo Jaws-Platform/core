@@ -4,6 +4,8 @@ package record
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+
 	"fmt"
 	"io"
 	"os"
@@ -70,4 +72,18 @@ func checkJSONValue(dec *json.Decoder, depth int) error {
 	}
 	_, err = dec.Token()
 	return err
+}
+
+// WriteNew saves a private review record without replacing an earlier review.
+func WriteNew(path string, value any) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.Write(append(data, '\n'))
+	return errors.Join(writeErr, file.Close())
 }
