@@ -59,7 +59,7 @@ func TestToolingEnrollmentRequiresExplicitSelection(t *testing.T) {
 	}
 	// Both service deployments go away. A remaining job or bucket grant cannot
 	// enroll a release worker on its own.
-	delete(p.Onboarding, "forecast")
+	delete(p.Projects, "forecast")
 	if _, err := p.ToolingEnrollment(); err == nil || !strings.Contains(err.Error(), "no enrolled container-service") {
 		t.Fatalf("expected empty enrollment denial, got %v", err)
 	}

@@ -16,7 +16,7 @@ func (p *Platform) compareLegacyOperations(d *declaration) error {
 	}
 	findings := []error{d.problem("contract_version",
 		"project %q uses %v; the platform requires %v. Read-only operation comparison:", old.Name, d.data["contract_version"], p.data["contract_version"])}
-	entry, ok := p.Onboarding[old.Name]
+	entry, ok := p.Projects[old.Name]
 	if !ok {
 		findings = append(findings, d.problem("project", "%q has no proposed enrollment", old.Name))
 	}
@@ -48,7 +48,7 @@ func (p *Platform) compareLegacyOperations(d *declaration) error {
 		}
 		for _, name := range slices.Sorted(maps.Keys(bindings)) {
 			if _, existed := ops[name]; !existed {
-				field := "onboarding." + old.Name + "." + kind + "s." + name
+				field := "project." + old.Name + "." + kind + "s." + name
 				findings = append(findings, p.problem(field, "new %s binding: %s; no previous %s with this name", kind, describeBinding(bindings[name]), kind))
 			}
 		}

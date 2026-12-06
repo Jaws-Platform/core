@@ -44,6 +44,6 @@ func (p *Platform) ResolveMirror(proj *Project, name string) (MirrorBinding, err
 		paths = append(paths, prefix)
 	}
 	slices.Sort(paths)
-	return MirrorBinding{Project: proj.Name, Repository: p.Onboarding[proj.Name].Repository, Job: name,
+	return MirrorBinding{Project: proj.Name, Repository: p.Projects[proj.Name].Repository, Job: name,
 		Pipeline: op.Pipeline, Destination: pipe.Writes[0], Paths: paths, ProjectRevision: proj.revision}, nil
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/Jaws-Platform/core/internal/config"
 	"github.com/Jaws-Platform/core/internal/provider/cloudfront"
 	"github.com/Jaws-Platform/core/internal/provider/local"
 	"github.com/Jaws-Platform/core/internal/provider/s3"
@@ -12,7 +13,7 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 )
 
-func runS3(command string, o options, req site.Request, build site.Build, out io.Writer) (int, error) {
+func runS3(command string, o options, req site.Request, build site.Build, hub *config.Platform, out io.Writer) (int, error) {
 	ctx := context.Background()
 	logical := req.Binding
 	binding, err := s3.ReadBinding(o.s3Binding, logical)
@@ -20,6 +21,9 @@ func runS3(command string, o options, req site.Request, build site.Build, out io
 		return 2, err
 	}
 	dest := binding.Destination
+	if err := hub.CheckProjectTarget(logical.Project, dest.Owner, dest.Region); err != nil {
+		return 2, err
+	}
 	if o.plan != "" {
 		if err := local.CheckRecordLocation(o.plan, "plan", o.artifact); err != nil {
 			return 2, err

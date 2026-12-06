@@ -14,7 +14,7 @@ func (p pipeline) operationKind() string {
 	}
 }
 
-func (e onboarding) operations(kind string) map[string]operationBinding {
+func (e projectBinding) operations(kind string) map[string]operationBinding {
 	if kind == "job" {
 		return e.Jobs
 	}
@@ -24,12 +24,12 @@ func (e onboarding) operations(kind string) map[string]operationBinding {
 type serviceTarget struct{ account, service string }
 type routeStage struct{ stage, account string }
 type serviceGrant struct {
-	field, pipeline string
-	route           []routeStage
+	field, pipeline, region string
+	route                   []routeStage
 }
 
-func (p *Platform) checkEnrollment(project string, entry onboarding, services map[serviceTarget]serviceGrant) error {
-	field := "onboarding." + project
+func (p *Platform) checkEnrollment(project string, entry projectBinding, services map[serviceTarget]serviceGrant) error {
+	field := "project." + project
 	for _, alias := range entry.Pipelines {
 		if err := p.checkPipeline(field+".pipelines", operationBinding{Pipeline: alias}, entry, "", services); err != nil {
 			return err
@@ -50,7 +50,7 @@ func (p *Platform) checkEnrollment(project string, entry onboarding, services ma
 	return nil
 }
 
-func (p *Platform) checkPipeline(field string, binding operationBinding, entry onboarding, kind string, services map[serviceTarget]serviceGrant) error {
+func (p *Platform) checkPipeline(field string, binding operationBinding, entry projectBinding, kind string, services map[serviceTarget]serviceGrant) error {
 	pipe, ok := p.Pipelines[binding.Pipeline]
 	if !ok {
 		return p.problem(field, "unknown pipeline %q", binding.Pipeline)
@@ -94,7 +94,14 @@ func (p *Platform) checkPipeline(field string, binding operationBinding, entry o
 			if previous, ok := services[target]; ok && (previous.pipeline != binding.Pipeline || !slices.Equal(route, previous.route)) {
 				return p.problem(field, "service %q in account %s has a conflicting pipeline or route at %s", binding.Service, stage.account, previous.field)
 			}
-			services[target] = serviceGrant{field, binding.Pipeline, route}
+			region := p.Applications[entry.Application].Region
+			if previous, ok := services[target]; ok && previous.region != "" {
+				if region != "" && previous.region != region {
+					return p.problem(field, "service %q has a conflicting application region at %s", binding.Service, previous.field)
+				}
+				continue
+			}
+			services[target] = serviceGrant{field, binding.Pipeline, region, route}
 		}
 	}
 	return nil

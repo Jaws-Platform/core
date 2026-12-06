@@ -11,6 +11,7 @@ type ToolingReview struct {
 }
 
 type ReleaseProject struct {
+	Region       string                       `json:"region,omitempty"`
 	Repository   string                       `json:"repository"`
 	NamePrefix   string                       `json:"name_prefix,omitempty"`
 	ImageSources []string                     `json:"image_sources"`
@@ -40,7 +41,7 @@ func (p *Platform) ToolingEnrollment() (ToolingReview, error) {
 		Status: "prepared only, installed identities unverified", PolicyRevision: p.PolicyRevision,
 		ToolingAccount: account.ID, Projects: make(map[string]ReleaseProject),
 	}
-	for name, entry := range p.Onboarding {
+	for name, entry := range p.Projects {
 		deployments := map[string]releaseDeployment{}
 		for operation, binding := range entry.Deployments {
 			pipe := p.Pipelines[binding.Pipeline]
@@ -59,6 +60,7 @@ func (p *Platform) ToolingEnrollment() (ToolingReview, error) {
 		}
 		if len(deployments) > 0 {
 			review.Projects[name] = ReleaseProject{
+				Region:     p.ProjectRegion(name),
 				Repository: entry.Repository, NamePrefix: entry.NamePrefix,
 				ImageSources: entry.ImageSources, Deployments: deployments,
 			}

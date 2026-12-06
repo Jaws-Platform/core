@@ -44,7 +44,7 @@ deployment "train" { uses = "previous-service" }
 				`deployment.release: previous uses "previous-service"; proposed pipeline "api-release", service "forecast-api" (pipeline changed)`,
 				`deployment.retired: previous uses "previous-service"; missing proposed deployment binding`,
 				`deployment.train: previous uses "previous-service"; kind changed to job with pipeline "model-training"`,
-				`onboarding.forecast.deployments.release-status: new deployment binding`,
+				`project.forecast.deployments.release-status: new deployment binding`,
 				`"unknown" has no proposed enrollment`)
 			if checkCLI(t, 2, args) != report || read(t, f.project) != oldSite || read(t, second) != oldService {
 				t.Fatal("comparison changed inputs or reordered its findings")

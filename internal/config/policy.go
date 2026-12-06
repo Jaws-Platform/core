@@ -26,12 +26,20 @@ type Platform struct {
 			ReadPrefixes []string `json:"read_prefixes"`
 		}
 	} `json:"site"`
-	Pipelines  map[string]pipeline              `json:"pipeline"`
-	Offerings  map[string]struct{ Kind string } `json:"resource_type"`
-	Onboarding map[string]onboarding
+	Pipelines    map[string]pipeline              `json:"pipeline"`
+	Offerings    map[string]struct{ Kind string } `json:"infrastructure"`
+	Projects     map[string]projectBinding        `json:"project"`
+	Applications map[string]application           `json:"application"`
 }
 
-type onboarding struct {
+type application struct {
+	Region       string
+	Environments map[string]string
+}
+
+type projectBinding struct {
+	Application       string
+	Targets           []string
 	Repository, Site  string
 	NamePrefix        string   `json:"name_prefix"`
 	Pipelines         []string // flat pipeline grants in 0.5.0 and 0.6.0
@@ -110,6 +118,9 @@ func loadPlatform(path string, warn func(error)) (*Platform, error) {
 	}
 	p := &Platform{declaration: d}
 	legacy := d.legacyOperations()
+	if legacy {
+		d.data["project"] = d.data["onboarding"]
+	}
 	// Reading the old bindings is diagnostic only. Every operation still has to
 	// pass the schema embedded in this build before it can use the platform.
 	decodeErr := d.decode(p)
@@ -126,6 +137,9 @@ func loadPlatform(path string, warn func(error)) (*Platform, error) {
 	}
 	if !legacy {
 		if err := p.stageAccountConflicts(); err != nil {
+			return nil, err
+		}
+		if err := p.resolveApplications(); err != nil {
 			return nil, err
 		}
 	}
@@ -160,9 +174,9 @@ func loadPlatform(path string, warn func(error)) (*Platform, error) {
 		}
 	}
 	services := make(map[serviceTarget]serviceGrant)
-	for _, name := range slices.Sorted(maps.Keys(p.Onboarding)) {
-		entry := p.Onboarding[name]
-		field := "onboarding." + name
+	for _, name := range slices.Sorted(maps.Keys(p.Projects)) {
+		entry := p.Projects[name]
+		field := "project." + name
 		_, ok := p.Sites[entry.Site]
 		if entry.Site != "" && !ok {
 			return nil, p.problem(field+".site", "unknown site %q", entry.Site)
@@ -195,10 +209,10 @@ func (p *Platform) checkGates(reviewed map[string]*Project) error {
 						continue
 					}
 					producer, job, ok := strings.Cut(step.Evaluation.Producer, "/")
-					if _, exists := p.Onboarding[producer]; !exists || !ok || job == "" || strings.Contains(job, "/") {
+					if _, exists := p.Projects[producer]; !exists || !ok || job == "" || strings.Contains(job, "/") {
 						return p.problem(field, "expected an onboarded project/job producer")
 					}
-					if !p.legacyOperations() && p.Pipelines[p.Onboarding[producer].Jobs[job].Pipeline].Evaluation != "sprt" {
+					if !p.legacyOperations() && p.Pipelines[p.Projects[producer].Jobs[job].Pipeline].Evaluation != "sprt" {
 						return p.problem(field, "%s must be bound to an SPRT evaluation job", step.Evaluation.Producer)
 					}
 					if proj := reviewed[producer]; proj != nil && p.Pipelines[proj.Job[job].Pipeline].Evaluation != "sprt" {
@@ -228,7 +242,7 @@ func (p *Platform) loadProject(d *declaration, repo string) (*Project, error) {
 		return nil, err
 	}
 	proj.declaration = d
-	entry, ok := p.Onboarding[proj.Name]
+	entry, ok := p.Projects[proj.Name]
 	if !ok {
 		return nil, proj.problem("project", "%q is not onboarded", proj.Name)
 	}
@@ -252,7 +266,7 @@ func (p *Platform) loadProject(d *declaration, repo string) (*Project, error) {
 			}
 			if d.legacyOperations() {
 				if !slices.Contains(entry.Pipelines, op.Uses) {
-					return nil, proj.problem(field+".uses", "onboarding does not grant pipeline %q", op.Uses)
+					return nil, proj.problem(field+".uses", "project does not grant pipeline %q", op.Uses)
 				}
 				op.Pipeline = op.Uses
 				if expected := p.Pipelines[op.Pipeline].operationKind(); expected != kind {
@@ -340,7 +354,7 @@ func (p *Platform) ResolveSite(proj *Project, name string) (SiteBinding, error) 
 	if workload != "site-publish" && workload != "private-site" {
 		return SiteBinding{}, proj.problem("deployment."+name, "%q is design-only for site publishing", workload)
 	}
-	alias := p.Onboarding[proj.Name].Site
+	alias := p.Projects[proj.Name].Site
 	site := p.Sites[alias]
 	owned := slices.Clone(site.Owned)
 	slices.Sort(owned)

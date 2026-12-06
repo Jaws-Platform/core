@@ -24,7 +24,10 @@ import (
 var registryBlocks = map[string][]string{
 	"accounts": {"account"}, "sites": {"site"}, "pipelines": {"pipeline"},
 	"organizations": {"organization"}, "identities": {"managed_group"},
-	"profiles": {"profile"}, "onboarding": {"onboarding"}, "resource_types": {"resource_type"},
+	"profiles": {"profile"}, "projects": {"project"}, "infrastructure": {"infrastructure"},
+	"applications": {"application"},
+	// Legacy blocks remain parseable for read-only upgrade diagnostics.
+	"onboarding": {"onboarding"}, "resource_types": {"resource_type"},
 	"contacts": {"primary_contact", "alternate_contact"},
 }
 
@@ -319,13 +322,49 @@ func (d *declaration) validate(typ string) error {
 }
 
 func (d *declaration) decode(out any) error {
-	raw, err := json.Marshal(d.data)
+	data := d.data
+	if _, platform := out.(*Platform); platform {
+		data = policyFields(data)
+	}
+	raw, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
-	// JSON orders the normalized map keys and includes the contents of every loaded registry.
+	// JSON orders the normalized map keys, including all operational registry fields.
 	d.revision = fmt.Sprintf("%x", sha256.Sum256(raw))
 	return json.Unmarshal(raw, out)
+}
+
+// Presentation fields stay in the parsed HCL for catalog consumers. Exclude
+// them only on the blocks that declare them. A managed group's display_name
+// and nested policy keys with the same spelling still identify real authority.
+func policyFields(data map[string]any) map[string]any {
+	policy := maps.Clone(data)
+	for _, kind := range []string{"organization", "account", "application", "project", "infrastructure", "pipeline", "profile", "site"} {
+		if entries, ok := data[kind].(map[string]any); ok {
+			policy[kind] = operationalBlocks(entries)
+		}
+	}
+	return policy
+}
+
+func operationalBlocks(entries map[string]any) map[string]any {
+	blocks := maps.Clone(entries)
+	for name, block := range entries {
+		attrs, ok := block.(map[string]any)
+		if !ok {
+			continue // The schema reports invalid block types.
+		}
+		fields := maps.Clone(attrs)
+		for _, key := range []string{"display_name", "description", "homepage", "icon", "tags"} {
+			delete(fields, key)
+		}
+		if children, ok := fields["ou"].(map[string]any); ok {
+			fields["ou"] = operationalBlocks(children)
+		}
+		blocks[name] = fields
+	}
+	return blocks
 }
 
 // The contract uses ECMAScript patterns, including Unicode escapes in file keys.

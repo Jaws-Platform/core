@@ -51,7 +51,7 @@ type fixture struct{ root, platform, project, artifact, inventory, target, plan 
 
 func namedOperationsFixture(t *testing.T, platform string) bool {
 	t.Helper()
-	enrollments := filepath.Join(filepath.Dir(platform), "registries", "onboarding.hcl")
+	enrollments := filepath.Join(filepath.Dir(platform), "registries", "projects.hcl")
 	return strings.Contains(read(t, enrollments), `deployments =`)
 }
 
@@ -135,16 +135,16 @@ func TestProjectValidation(t *testing.T) {
 
 func TestPlatformValidation(t *testing.T) {
 	cases := []struct{ registry, old, new, want string }{
-		{"onboarding", "\"staff-site\"", "\"public-site\"", "audience"},
-		{"onboarding", "\"staff-handbook\"", "\"missing\"", "unknown site"},
-		{"onboarding", "dev = \"development\"", "dev = \"missing\"", "environments.dev: unknown account"},
+		{"projects", "\"staff-site\"", "\"public-site\"", "audience"},
+		{"projects", "\"staff-handbook\"", "\"missing\"", "unknown site"},
+		{"projects", "dev = \"development\"", "dev = \"missing\"", "environments.dev: unknown account"},
 		{"accounts", "222222222222", "111111111111", "account ID already registered"},
 		{"sites", "site \"staff-handbook\"", "site \"product-docs\"", "duplicate block label"},
 		{"profiles", "profile \"gpu-small\"", "site \"gpu-small\"", "only profile blocks"},
-		{"onboarding", "[\"private-bucket\"]", "[\"unknown\"]", "resource_types"},
-		{"onboarding", "[\"dev\", \"prod\"]", "[\"dev\", \"absent\"]", "must map to a registered account"},
-		{"onboarding", "approval_required_in = [\"prod\"]", "approval_required_in = [\"stage\"]", "approval_required_in"},
-		{"resource_types", "on_removal =", "versioning = false\n  on_removal =", "versioning"},
+		{"projects", "[\"private-bucket\"]", "[\"unknown\"]", "infrastructure"},
+		{"projects", "[\"dev\", \"prod\"]", "[\"dev\", \"absent\"]", "must map to a registered account"},
+		{"projects", "approval_required_in = [\"prod\"]", "approval_required_in = [\"stage\"]", "approval_required_in"},
+		{"infrastructure", "on_removal =", "versioning = false\n  on_removal =", "versioning"},
 	}
 	for _, c := range cases {
 		t.Run(c.want, func(t *testing.T) {
@@ -189,7 +189,7 @@ func TestInventoryPreview(t *testing.T) {
 	write(t, f.inventory, `{"destination":"other","destination":"product-docs","files":{}}`)
 	checkCLI(t, 2, args, "duplicate field")
 	write(t, f.inventory, original)
-	registry := filepath.Dir(f.platform) + "/registries/onboarding.hcl"
+	registry := filepath.Dir(f.platform) + "/registries/projects.hcl"
 	if !namedOperationsFixture(t, f.platform) {
 		replace(t, registry, `["public-site"]`, "[]")
 	} else {
@@ -200,7 +200,7 @@ func TestInventoryPreview(t *testing.T) {
 
 func TestRepositoryURLMatching(t *testing.T) {
 	f := newFixture(t)
-	registry := filepath.Join(filepath.Dir(f.platform), "registries", "onboarding.hcl")
+	registry := filepath.Join(filepath.Dir(f.platform), "registries", "projects.hcl")
 	const enrolled = "https://git.example.com/engineering/platform/docs"
 	replace(t, registry, docsRepository, enrolled)
 	args := f.args("preview", "--inventory", f.inventory)

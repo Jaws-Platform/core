@@ -18,9 +18,10 @@ type WorkforceAccount struct {
 }
 
 type WorkforceScope struct {
-	Accounts []string
-	Access   map[string]AccessGrant
-	OUs      map[string]WorkforceScope `json:"ou"`
+	Accounts     []string
+	Applications []string
+	Access       map[string]AccessGrant
+	OUs          map[string]WorkforceScope `json:"ou"`
 }
 
 type AccessGrant struct {
@@ -35,28 +36,43 @@ type ManagedGroup struct {
 
 func (p *Platform) checkWorkforce() error {
 	placements := map[string]string{}
-	var checkScope func(string, WorkforceScope) error
-	checkScope = func(field string, scope WorkforceScope) error {
+	var checkScope func(string, *WorkforceScope) error
+	checkScope = func(field string, scope *WorkforceScope) error {
+		for _, name := range scope.Applications {
+			app, ok := p.Applications[name]
+			if !ok {
+				return p.problem(field+".applications", "unknown application %q", name)
+			}
+			for _, alias := range app.Environments {
+				scope.Accounts = append(scope.Accounts, alias)
+			}
+		}
+		slices.Sort(scope.Accounts)
+		scope.Accounts = slices.Compact(scope.Accounts)
 		for _, alias := range scope.Accounts {
-			if _, ok := p.Accounts[alias]; !ok {
+			account, ok := p.Accounts[alias]
+			if !ok {
 				return p.problem(field+".accounts", "unknown account %q", alias)
 			}
-			if previous, ok := placements[alias]; ok {
-				return p.problem(field+".accounts", "%q is already placed at %s", alias, previous)
+			if previous, ok := placements[account.ID]; ok {
+				return p.problem(field, "account %q is already placed at %s", alias, previous)
 			}
-			placements[alias] = field
+			placements[account.ID] = field
 		}
 		for _, name := range slices.Sorted(maps.Keys(scope.OUs)) {
-			if err := checkScope(field+".ou."+name, scope.OUs[name]); err != nil {
+			child := scope.OUs[name]
+			if err := checkScope(field+".ou."+name, &child); err != nil {
 				return err
 			}
+			scope.OUs[name] = child
 		}
 		return nil
 	}
 	for alias, scope := range p.Organizations {
-		if err := checkScope("organization."+alias, scope); err != nil {
+		if err := checkScope("organization."+alias, &scope); err != nil {
 			return err
 		}
+		p.Organizations[alias] = scope
 	}
 	names := map[string]string{}
 	for _, alias := range slices.Sorted(maps.Keys(p.ManagedGroups)) {

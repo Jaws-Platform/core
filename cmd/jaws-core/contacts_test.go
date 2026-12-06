@@ -44,7 +44,7 @@ func TestContactPreview(t *testing.T) {
 	header, _, _ := strings.Cut(string(example), "\n")
 	base := header + `
 registries = ["contacts"]
-onboarding "example" {
+project "example" {
   repository = "https://git.example.org/work/example"
 }
 account "owner" {
@@ -53,6 +53,10 @@ account "owner" {
 }
 account "dev" {
   aws_account_id = "222222222222"
+}
+application "research" {
+  region = "us-west-2"
+  environments = { dev = "dev", prod = "prod" }
 }
 account "prod" {
   aws_account_id = "333333333333"
@@ -71,7 +75,7 @@ organization "example" {
   ou "Workloads" {
     contacts = { security = "finance" }
     ou "Research" {
-      accounts = ["dev", "prod"]
+      applications = ["research"]
       contacts = { operations = "research-operations" }
     }
   }
@@ -240,7 +244,7 @@ alternate_contact "research-operations" {
 	if _, err := run(base, ""); err == nil {
 		t.Fatal("stale declared placement passed")
 	}
-	moved := strings.Replace(base, `accounts = ["dev", "prod"]`, `accounts = ["prod"]`, 1)
+	moved := strings.Replace(base, `applications = ["research"]`, `accounts = ["prod"]`, 1)
 	if _, err := run(moved, r.Observation); err == nil {
 		t.Fatal("stale observation hash passed")
 	}

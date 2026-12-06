@@ -42,7 +42,7 @@ func TestOwnerSelectedOperations(t *testing.T) {
 
 func TestOwnerBindingErrors(t *testing.T) {
 	f := ownerFixture(t)
-	reg := filepath.Join(f.root, "platform/registries/onboarding.hcl")
+	reg := filepath.Join(f.root, "platform/registries/projects.hcl")
 	original := read(t, reg)
 	args := []string{"validate", "--platform", f.platform, "--project", f.project}
 	for _, tc := range []struct{ old, new, want string }{
@@ -62,14 +62,14 @@ func TestOwnerBindingErrors(t *testing.T) {
 
 func TestServiceGrantsAcrossEnrollments(t *testing.T) {
 	f := ownerFixture(t)
-	enroll := filepath.Join(f.root, "platform/registries/onboarding.hcl")
+	enroll := filepath.Join(f.root, "platform/registries/projects.hcl")
 	accts := filepath.Join(f.root, "platform/registries/accounts.hcl")
 	write(t, accts, read(t, accts)+"\n"+`account "dev-two" { aws_account_id = "777777777777" }
 account "prod-two" { aws_account_id = "666666666666" }
 `)
 	original := read(t, enroll)
 	bindSecond := func(pipeline, dev, prod string) {
-		write(t, enroll, original+"\n"+fmt.Sprintf(`onboarding "second" {
+		write(t, enroll, original+"\n"+fmt.Sprintf(`project "second" {
   repository = "https://git.example.org/services/second"
   deployments = { deploy = { pipeline = %q, service = "forecast-api" } }
   environments = { dev = %q, prod = %q }
@@ -79,6 +79,25 @@ account "prod-two" { aws_account_id = "666666666666" }
 	}
 	args := []string{"validate", "--platform", f.platform, "--project", f.project}
 	bindSecond("api-release", "development", "production")
+	checkCLI(t, 0, args)
+	write(t, f.platform, read(t, f.platform)+`
+application "west" {
+  region = "us-west-2"
+  environments = { dev = "development", prod = "production" }
+}
+application "east" {
+  region = "us-east-1"
+  environments = { dev = "development", prod = "production" }
+}
+`)
+	replace(t, enroll, `environments  = { dev = "development", prod = "production" }`,
+		"application = \"west\"\n  targets = [\"dev\", \"prod\"]")
+	replace(t, enroll, `environments = { dev = "development", prod = "production" }
+  image_sources = ["second-images"]`, `application = "east"
+  targets = ["dev", "prod"]
+  image_sources = ["second-images"]`)
+	checkCLI(t, 2, args, "conflicting application region")
+	replace(t, enroll, `application = "east"`, `application = "west"`)
 	checkCLI(t, 0, args)
 	// The same service key and pipeline can resolve to different prerequisites
 	// across projects. A common production target must have one complete route.
@@ -99,7 +118,7 @@ account "prod-two" { aws_account_id = "666666666666" }
 func TestBoundEvaluationProducer(t *testing.T) {
 	f := ownerFixture(t)
 	pipes := filepath.Join(f.root, "platform/registries/pipelines.hcl")
-	enroll := filepath.Join(f.root, "platform/registries/onboarding.hcl")
+	enroll := filepath.Join(f.root, "platform/registries/projects.hcl")
 	src := read(t, pipes) + "\n" + `pipeline "strength" {
   workload = "cpu-evaluation"
   project_inputs = []
@@ -123,7 +142,7 @@ func TestSitePublishRechecksOwnerPipeline(t *testing.T) {
 	f := ownerFixture(t)
 	checkCLI(t, 0, f.local("preview"))
 	pipes := filepath.Join(f.root, "platform/registries/pipelines.hcl")
-	enroll := filepath.Join(f.root, "platform/registries/onboarding.hcl")
+	enroll := filepath.Join(f.root, "platform/registries/projects.hcl")
 	write(t, pipes, read(t, pipes)+"\n"+`pipeline "alternate" {
   workload = "site-publish"
   project_inputs = ["directory"]

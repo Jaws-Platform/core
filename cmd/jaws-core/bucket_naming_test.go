@@ -17,8 +17,8 @@ import (
 
 func setReportsNamePrefix(t *testing.T, f *bucketFixture, prefix string) {
 	t.Helper()
-	path := filepath.Join(f.root, "platform/registries/onboarding.hcl")
-	replace(t, path, `onboarding "reports" {`, `onboarding "reports" {`+"\n  name_prefix = \""+prefix+"\"")
+	path := filepath.Join(f.root, "platform/registries/projects.hcl")
+	replace(t, path, `project "reports" {`, `project "reports" {`+"\n  name_prefix = \""+prefix+"\"")
 }
 
 func TestBucketProjectNameAcrossTargets(t *testing.T) {
@@ -231,7 +231,7 @@ func TestBucketLegacyBindingSurvivesUpgrade(t *testing.T) {
 			}
 			_, err = f.call("apply", "archive", path, "--signature", f.sign(t, next))
 			must(t, err)
-			reg := filepath.Join(f.root, "platform/registries/onboarding.hcl")
+			reg := filepath.Join(f.root, "platform/registries/projects.hcl")
 			replace(t, reg, "\n  name_prefix = \"finance\"", "")
 			_, preserved := f.preview(t, "archive")
 			if preserved.Binding != next.Binding || f.usage(t) != 2 {

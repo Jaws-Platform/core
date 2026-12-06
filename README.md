@@ -90,10 +90,6 @@ Core embeds the platform and project schemas from the JAWS Contract module pinne
 
 To build and test Core directly from the checkout, run `go build -o ./bin/jaws-core ./cmd/jaws-core` and `go test ./...`. When upgrading from Core v0.1.0, replace `python -m jaws_core` with the compiled executable.
 
-To upgrade a v0.7.0 or v0.8.0 platform, update the platform entry file and each project to `contract_version = "0.9.0"`. Existing project declarations need no other edits for workforce access. The optional workforce registries belong to the platform owner.
-
-When upgrading from contract v0.5.0 or v0.6.0, review the stage accounts and named operation bindings before setting `contract_version = "0.9.0"` in the platform entry file and each project file. Existing bucket declarations keep their logical names and grants. Preserve the original protected operator settings, provisioning ledger and independent recovery access. Obtain a fresh bucket preview and applicable approval against the current policy before resuming a reservation. Finish an in-progress site publish with its original binary and plan. For v0.4.0 and earlier, also review the earlier migration steps. [Stage-account review](#preview-the-stage-account-upgrade) · [Operation comparison](#compare-operation-bindings-before-removing-uses) · [Earlier migration steps](https://github.com/Jaws-Platform/core/blob/v0.6.0/README.md#run-a-preview)
-
 The demo reads the docs project HCL from the pinned module and uses a synthetic build and inventory. The site owns its index and stylesheet. Its existing operator notes stay protected.
 
 ```text
@@ -123,6 +119,49 @@ For your own deployment, substitute the paths to your declarations and build and
 
 Core compares the caller-supplied URL to the enrolled URL exactly as written, including the host and full path. This comparison runs offline. The CI integration is responsible for authenticating the caller and binding its identity to the enrolled repository before granting publish credentials. Exit status 0 means the plan completed, 1 means an ownership conflict and 2 means invalid inputs or an unsupported operation. Use `make review` to validate the projects included in the pinned contract. [Public fixture](examples/docs-site) · [Contribution guide](CONTRIBUTING.md)
 
+## Group projects by application
+
+An application declares the workload region and maps environment names to existing account aliases. Each enrolled repository selects its targets explicitly. The following owner HCL grants a datasets project access to the production target. Its operations and infrastructure still require individual grants.
+
+```hcl
+application "research" {
+  display_name = "Research Lab"
+  region       = "us-west-2"
+  environments = { dev = "development", prod = "production" }
+}
+
+project "datasets" {
+  repository  = "https://git.example.org/science/datasets"
+  application = "research"
+  targets     = ["prod"]
+}
+```
+
+Try the complete [application example](https://github.com/Jaws-Platform/contract/tree/v0.11.0/examples/applications) from the pinned Contract module.
+
+```sh
+app_examples="$(go list -m -f '{{.Dir}}/examples/applications' github.com/Jaws-Platform/contract)"
+./bin/jaws-core validate --platform "$app_examples/platform.hcl" --project "$app_examples/project.hcl"
+```
+
+An organization or nested OU can list `applications = ["research", "analytics"]`. Core combines the full set of environment accounts from those applications with any directly listed accounts. Shared accounts count once per parent. Conflicting parents and conflicting stages fail validation. For split development and production OUs, place the accounts explicitly. Workforce and contact previews verify the resulting placement against AWS.
+
+Core checks the protected destination against application placement for buckets, service hosts, S3 site origins and private mirrors. Tooling stores retain their own regions. An existing or in-flight bucket keeps its recorded binding. A changed application region requires a separate migration review. Catalog fields such as `display_name`, `description`, `homepage`, `icon` and `tags` have no effect on the policy revision. A managed group's directory display name remains part of its identity.
+
+### Upgrade to Contract v0.11.0
+
+Keep the previous Core binary, declarations, operator bindings and reviewed plans together for recovery. In a separate copy, update both version headers to `0.11.0` and migrate the owner registries, filenames, block names and grants together.
+
+| Previous owner declaration | Current owner declaration |
+| --- | --- |
+| `onboarding.hcl` and `onboarding "datasets"` | `projects.hcl` and `project "datasets"` |
+| `resource_types.hcl` and `resource_type "private-bucket"` | `infrastructure.hcl` and `infrastructure "private-bucket"` |
+| `resource_grants.<kind>.resource_types` | `resource_grants.<kind>.infrastructure` |
+
+Standalone projects can keep direct environment mappings. To share placement, add the `applications` registry, replace a project's direct mapping with `application` and `targets`, then verify its resolved accounts and region. The repository keeps `project = "datasets"` and its `resource` blocks. Review inherited workforce access and contact changes before activation. Re-preview production operations under the reviewed policy.
+
+When upgrading from contract v0.5.0 or v0.6.0, review the stage accounts and named operation bindings before setting `contract_version = "0.11.0"` in the platform entry file and each project file. Existing bucket declarations keep their logical names and grants. Preserve the original protected operator settings, provisioning ledger and independent recovery access. Obtain a fresh bucket preview and applicable approval against the current policy before resuming a reservation. Finish an in-progress site publish with its original binary and plan. For v0.4.0 and earlier, also review the earlier migration steps. [Stage-account review](#preview-the-stage-account-upgrade) · [Operation comparison](#compare-operation-bindings-before-removing-uses) · [Earlier migration steps](https://github.com/Jaws-Platform/core/blob/v0.6.0/README.md#run-a-preview)
+
 ## Check a deployed Beacon
 
 Customer operators can inspect the installed Beacon ECS service using the service ARN from their Tooling account. Use the AWS SDK credential chain with a role that allows only `ecs:DescribeServices` on that service ARN for this operation. The ARN selects the region and cluster.
@@ -136,7 +175,7 @@ The command reports the ECS service status, desired, running and pending task co
 
 ## Preview workforce access to AWS accounts
 
-Platform owners declare `access "read_only"` or `access "administrator"` on an organization, nested OU or registered account. The optional `registries/identities.hcl` declares the complete direct roster of an explicitly managed native Identity Center group. The contract provides [generic organization, account and identity examples](https://github.com/Jaws-Platform/contract/tree/v0.9.0/examples/platform/registries).
+Platform owners declare `access "read_only"` or `access "administrator"` on an organization, nested OU or registered account. The optional `registries/identities.hcl` declares the complete direct roster of an explicitly managed native Identity Center group. The contract provides [generic organization, account and identity examples](https://github.com/Jaws-Platform/contract/tree/v0.11.0/examples/platform/registries).
 
 Run the preview with the owner-authorized read-only AWS profile. Save the output in the same protected workspace as the owner binding.
 
@@ -170,7 +209,7 @@ The JSON report includes separate membership and account-assignment changes. Own
 
 ## Preview AWS account contacts
 
-Use the [Contract v0.9.0 authoring guide](https://github.com/Jaws-Platform/contract/blob/v0.9.0/docs/platform.md#manage-aws-account-contacts) to declare complete contacts in the protected platform. The owner preview includes every registered account and all four contact roles. It verifies each account's AWS Organizations ancestry and any declared placement. Each member role takes its nearest OU default, then its organization default, unless the account overrides or opts out of that role. The management account inherits organization defaults only with `contacts = "inherit"`.
+Use the [Contract v0.11.0 authoring guide](https://github.com/Jaws-Platform/contract/blob/v0.11.0/docs/platform.md#manage-aws-account-contacts) to declare complete contacts in the protected platform. The owner preview includes every registered account and all four contact roles. It verifies each account's AWS Organizations ancestry and any declared placement. Each member role takes its nearest OU default, then its organization default, unless the account overrides or opts out of that role. The management account inherits organization defaults only with `contacts = "inherit"`.
 
 Use a scoped read-only role in the bound management account. The role needs `organizations:DescribeOrganization`, `ListRoots`, `ListAccounts`, `ListParents`, `DescribeOrganizationalUnit` and `ListOrganizationalUnitsForParent` as applicable. Member reads also require `organizations:ListAWSServiceAccessForOrganization`, Organizations all features and trusted access for `account.amazonaws.com`. Both account paths use `account:GetContactInformation` and `account:GetAlternateContact`. Member requests include the verified account ID. Management requests omit it.
 
@@ -207,9 +246,9 @@ Before upgrading a v0.5.0 or v0.6.0 installation to named operations, run this C
 ./bin/jaws-core validate --platform platform/platform.hcl --project projects/api.hcl
 ```
 
-For a v0.5.0 or v0.6.0 platform, Core prints any upgrade findings on standard error and exits with status 2 because the pinned schemas require v0.9.0. Each account collision lists the physical ID and the project, environment label and account alias of every affected binding. A custom target, backward step or route ending at staging also produces a diagnostic.
+For a v0.5.0 or v0.6.0 platform, Core prints any upgrade findings on standard error and exits with status 2 because the pinned schemas require v0.11.0. Each account collision lists the physical ID and the project, environment label and account alias of every affected binding. A custom target, backward step or route ending at staging also produces a diagnostic.
 
-Review the affected resources, grants and recovery access before editing the platform. Bind each stage to its intended dedicated account, or explicitly retire a binding after confirming it is unused. Preserve deployed data, ownership records and independent recovery access. An enrollment edit cannot transfer a workload. Re-run the review after each change. Use the corrected bindings in a private v0.9.0 platform copy for the operation comparison below.
+Review the affected resources, grants and recovery access before editing the platform. Bind each stage to its intended dedicated account, or explicitly retire a binding after confirming it is unused. Preserve deployed data, ownership records and independent recovery access. An enrollment edit cannot transfer a workload. Re-run the review after each change. Use the corrected bindings in a private v0.11.0 platform copy for the operation comparison below.
 
 Core enforces one stage label per physical workload account across all enrollments, including unused environments and resource-only projects. Multiple projects may use the same registered alias for the same stage, subject to their own grants. Site and bucket commands revalidate the entire platform before opening the target or provisioning backend. The contract defines the ordered service targets and their gates. Each named deployment resolves its service and pipeline from owner enrollment. A review shows the resolved service key and its ordered route. Installation must still verify the physical service identity, and release execution is pending.
 
@@ -221,7 +260,7 @@ Core enforces one stage label per physical workload account across all enrollmen
 
 First validate the original platform and project files together with the Core build that pins their contract version (v0.5.0 or v0.6.0). This checks each project's selected pipeline against its original enrollment. Retain those revisions for recovery. Prepare a private copy of the proposed platform with the same project names and repository URLs. Bind each job or deployment by its exact kind and name. For a container service, identify the intended installed service in the owner binding.
 
-Set the proposed platform to v0.9.0, then use this Core build to compare it against the **unchanged v0.5.0 or v0.6.0 project files**. Supply each project you want reviewed.
+Set the proposed platform to v0.11.0, then use this Core build to compare it against the **unchanged v0.5.0 or v0.6.0 project files**. Supply each project you want reviewed.
 
 ```sh
 ./bin/jaws-core validate --platform proposed/platform.hcl --project previous/projects/*.hcl
@@ -229,7 +268,7 @@ Set the proposed platform to v0.9.0, then use this Core build to compare it agai
 
 The command reports the old selection, the owner's proposed pipeline and any service key. It identifies missing bindings, changed pipelines or operation kinds, and newly granted names. A matching pipeline label still requires owner review of its definition, route, service identity and account bindings. The comparison covers the files supplied. It exits with status 2 even when every label matches because the platform and projects declare different contract versions.
 
-Resolve unexpected differences with the owner. On a copy of each project, remove `uses` from jobs and deployments, retain delegated inputs and set the project's `contract_version` to `"0.9.0"`. Keep `uses` on resource requests and retain v0.6.0 project name prefixes, grants and recorded physical bindings. Run `validate` again with the proposed platform and the updated project files. Only matching versions can pass validation and proceed to an operational command.
+Resolve unexpected differences with the owner. On a copy of each project, remove `uses` from jobs and deployments, retain delegated inputs and set the project's `contract_version` to `"0.11.0"`. Keep `uses` on resource requests and retain v0.6.0 project name prefixes, grants and recorded physical bindings. Run `validate` again with the proposed platform and the updated project files. Only matching versions can pass validation and proceed to an operational command.
 
 ## Publish to a disposable local site
 
@@ -280,7 +319,7 @@ The report describes observations across multiple requests. Concurrent writers c
 
 ## Manage site ownership
 
-Use a Core build with Contract v0.10.0 and update both HCL version headers together. With neither ownership field set, Core manages the site's entire bound publish directory or S3 prefix. Set `owned_paths` to narrow that scope with exact paths and wildcards, such as `["index.html", "assets/**"]`. A single `*` stays within one directory level. A whole `**` segment matches across directories. An explicit legacy `owned_files` list retains its exact grants. The project still selects its build directory, and Core walks it to find the files.
+Use a Core build with Contract v0.11.0 and update both HCL version headers together. With neither ownership field set, Core manages the site's entire bound publish directory or S3 prefix. Set `owned_paths` to narrow that scope with exact paths and wildcards, such as `["index.html", "assets/**"]`. A single `*` stays within one directory level. A whole `**` segment matches across directories. An explicit legacy `owned_files` list retains its exact grants. The project still selects its build directory, and Core walks it to find the files.
 
 With the default or an explicit `owned_paths` rule, Core reads its protected record on preview and uses it to identify previously published files. A matching destination file that Core never recorded stays in place. A build collision with an unrecorded file, or a recorded file with unexpected bytes, blocks the plan. Core requires a nonempty build in either case. A saved plan pins the prior record and lists the exact file changes.
 
@@ -391,11 +430,11 @@ With `ownership_state`, preview and publish also need `s3:GetBucketVersioning` o
 
 ## Provision a governed private bucket
 
-A storage-only project can declare a logical bucket with `uses` and `environment`. Platform onboarding grants the offering, environments, optional case-sensitive names and one `s3-bucket` ceiling across the project. A new physical bucket starts with the logical label, or with the onboarding `name_prefix` and a hyphen followed by the label. The project-wide prefix applies to future allocations. Core binds existing IAM roles, tooling stores and site origins by their owner-supplied identifiers. Project worker and role creation belongs to the service tooling implementation. `bucket preview` shows the physical target, access roles, protected stores, effective policy revision and dependency pins. The trusted executor applies the reviewed operation and returns the binding after checking S3. [Operator setup, approval, retry and retention](examples/private-bucket/README.md)
+A storage-only project can declare a logical bucket with `uses` and `environment`. The platform project grants the offering, environments, optional case-sensitive names and one `s3-bucket` ceiling across the project. A new physical bucket starts with the logical label, or with the project’s `name_prefix` and a hyphen followed by the label. The project-wide prefix applies to future allocations. Core binds existing IAM roles, tooling stores and site origins by their owner-supplied identifiers. Project worker and role creation belongs to the service tooling implementation. `bucket preview` shows the physical target, access roles, protected stores, effective policy revision and dependency pins. The trusted executor applies the reviewed operation and returns the binding after checking S3. [Operator setup, approval, retry and retention](examples/private-bucket/README.md)
 
 ### Publish a private mirror
 
-The `private-mirror` job in Contract v0.10.0 uses owner-approved directory
+The `private-mirror` job in Contract v0.11.0 uses owner-approved directory
 prefixes and one logical write destination. In a trusted checkout of the
 enrolled repository, preview the original regular-file blobs at a full Git
 commit. The owner supplies a private binding such as
