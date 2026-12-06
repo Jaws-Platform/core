@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/Jaws-Platform/core/internal/config"
@@ -159,6 +160,10 @@ func runBucketAdopt(ctx context.Context, command string, args []string, out, std
 	if err != nil {
 		return err
 	}
+
+	if err := engine.Ensure(ctx, intent(p.Binding), true); err != nil {
+		return fmt.Errorf("the ownership record is ready; post-adoption verification needs operator reconciliation: %w", err)
+	}
 	return emitJSON(out, adoptedRecord)
 }
 
@@ -185,7 +190,7 @@ func checkAdoptionEnrollment(p bucket.AdoptionPlan, g config.BucketGrant, op buc
 		p.Format != bucket.AdoptionFormat || !noncePattern.MatchString(b.ID) || b != want || !g.ApprovalRequired ||
 		p.Repository != repository || p.PolicyRevision != g.PolicyRevision || p.ToolingAccount != g.ToolingAccountID ||
 		p.Table != op.Table || p.Limit != g.MaxPerProject || p.Limit < 1 || p.SourceKey == "" || p.SourceKey == b.StateKey ||
-		p.SourceVersion == "" {
+		p.SourceVersion == "" || strings.HasPrefix(p.SourceKey, "jaws/private-bucket/") {
 		return errors.New("adoption plan differs from the protected production enrollment")
 	}
 	for _, digest := range []string{p.SourceSHA, p.AdoptedSHA, p.RemainingSHA, p.ReviewSHA, p.LegacyWriterHoldSHA, b.AdoptedConfig} {

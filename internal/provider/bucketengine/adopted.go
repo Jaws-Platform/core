@@ -29,7 +29,7 @@ func (c AdoptedConfig) Digest() string {
 
 func (e Engine) WithAdopted(c AdoptedConfig) (*Engine, error) {
 	var policy map[string]json.RawMessage
-	if json.Unmarshal([]byte(c.Policy), &policy) != nil || policy["Statement"] == nil || c.Tags == nil {
+	if json.Unmarshal([]byte(c.Policy), &policy) != nil || policy["Statement"] == nil || c.Tags == nil || c.Tags["JAWSBinding"] != "" {
 		return nil, errors.New("invalid adopted bucket controls")
 	}
 	e.layout = rootLayout
