@@ -68,6 +68,17 @@ func (a *AdoptionBackend) Read(ctx context.Context, key string) (bucket.Adoption
 	if code(err, "NotFound", "NoSuchKey", "404") {
 		return bucket.AdoptionVersion{}, nil
 	}
+	if code(err, "AccessDenied", "Forbidden", "403") {
+		// With prefix-scoped inventory, S3 can return 403 for an absent
+		// key. Confirm absence with an explicit exact-prefix request.
+		list, listErr := a.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+			Bucket: &a.cfg.StateBucket, Prefix: &key, ExpectedBucketOwner: &a.cfg.ToolingAccount, MaxKeys: aws.Int32(2),
+		})
+		if listErr == nil && list != nil && !aws.ToBool(list.IsTruncated) &&
+			!slices.ContainsFunc(list.Contents, func(object types.Object) bool { return aws.ToString(object.Key) == key }) {
+			return bucket.AdoptionVersion{}, nil
+		}
+	}
 	if err != nil {
 		return bucket.AdoptionVersion{}, err
 	}
