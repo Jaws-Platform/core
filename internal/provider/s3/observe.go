@@ -36,12 +36,16 @@ func observe(ctx context.Context, client reader, b Binding, owned []string) (sit
 }
 
 func snapshotObjects(ctx context.Context, client reader, b Binding, owned []string) (site.S3Snapshot, error) {
+	return snapshotPrefix(ctx, client, b, owned, b.Prefix, false)
+}
+
+func snapshotPrefix(ctx context.Context, client reader, b Binding, owned []string, prefix string, mirror bool) (site.S3Snapshot, error) {
 	ownedKeys := map[string]bool{}
 	for _, key := range owned {
 		ownedKeys[key] = true
 	}
 	observed := site.S3Snapshot{Owned: map[string]site.ObjectVersion{}}
-	input := &awss3.ListObjectsV2Input{Bucket: &b.Bucket, Prefix: &b.Prefix, ExpectedBucketOwner: &b.Owner}
+	input := &awss3.ListObjectsV2Input{Bucket: &b.Bucket, Prefix: &prefix, ExpectedBucketOwner: &b.Owner}
 	seenTokens := map[string]bool{}
 	// General-purpose bucket listings are ordered by the bytes of the key. Reject
 	// repeated or out-of-order entries, including at page boundaries.
@@ -57,7 +61,7 @@ func snapshotObjects(ctx context.Context, client reader, b Binding, owned []stri
 		for _, obj := range page.Contents {
 			full := aws.ToString(obj.Key)
 			key, found := strings.CutPrefix(full, b.Prefix)
-			if !found || full <= previous || artifact.ValidateKey(key) != nil {
+			if !found || !strings.HasPrefix(full, prefix) || full <= previous || (!mirror && artifact.ValidateKey(key) != nil) {
 				return site.S3Snapshot{}, fmt.Errorf("unexpected S3 key %q in prefix listing", full)
 			}
 			previous = full

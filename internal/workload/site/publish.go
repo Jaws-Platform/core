@@ -2,11 +2,9 @@ package site
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"reflect"
 
 	"github.com/Jaws-Platform/core/internal/artifact"
@@ -18,17 +16,6 @@ type plan struct {
 	Before    artifact.Inventory `json:"before"`
 	Build     artifact.Inventory `json:"build"`
 	Ownership *ownershipReview   `json:"ownership,omitempty"`
-}
-
-func writePlan(path string, p any) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(f)
-	enc.SetIndent("", "  ")
-	err = enc.Encode(p)
-	return errors.Join(err, f.Close())
 }
 
 func verify(actual, expected, completed artifact.Inventory, label string) error {

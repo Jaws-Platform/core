@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
@@ -30,10 +32,11 @@ type writerClient interface {
 // Target applies version-preserving conditional writes in an externally serialized
 // publishing window. A fresh Snapshot verifies the bucket policy prerequisites.
 type Target struct {
-	client  writerClient
-	binding Binding
-	owned   []string
-	ready   bool
+	client      writerClient
+	binding     Binding
+	owned       []string
+	ready       bool
+	mirrorPaths []string
 }
 
 func NewTarget(cfg aws.Config, b Binding) *Target {
@@ -41,12 +44,18 @@ func NewTarget(cfg aws.Config, b Binding) *Target {
 	return &Target{client: client, binding: b}
 }
 
+func NewMirrorTarget(cfg aws.Config, b Binding, paths []string) *Target {
+	target := NewTarget(cfg, b)
+	target.mirrorPaths = slices.Clone(paths)
+	return target
+}
+
 func (t *Target) Snapshot(ctx context.Context, owned []string) (site.S3Snapshot, error) {
 	t.ready = false
 	if err := t.checkBucket(ctx); err != nil {
 		return site.S3Snapshot{}, err
 	}
-	snapshot, err := snapshotObjects(ctx, t.client, t.binding, owned)
+	snapshot, err := t.snapshot(ctx, owned)
 	if err != nil {
 		return site.S3Snapshot{}, err
 	}
@@ -58,6 +67,27 @@ func (t *Target) Snapshot(ctx context.Context, owned []string) (site.S3Snapshot,
 	t.owned = slices.Clone(owned)
 	t.ready = true
 	return snapshot, nil
+}
+
+func (t *Target) snapshot(ctx context.Context, keys []string) (site.S3Snapshot, error) {
+	if len(t.mirrorPaths) == 0 {
+		return snapshotObjects(ctx, t.client, t.binding, keys)
+	}
+	for _, key := range keys {
+		if !slices.ContainsFunc(t.mirrorPaths, func(prefix string) bool { return strings.HasPrefix(key, prefix) }) {
+			return site.S3Snapshot{}, fmt.Errorf("S3 key %q is outside mirror scope", key)
+		}
+	}
+	result := site.S3Snapshot{Owned: map[string]site.ObjectVersion{}}
+	for _, prefix := range t.mirrorPaths {
+		page, err := snapshotPrefix(ctx, t.client, t.binding, keys, t.binding.Prefix+prefix, true)
+		if err != nil {
+			return site.S3Snapshot{}, err
+		}
+		maps.Copy(result.Owned, page.Owned)
+		result.Other = append(result.Other, page.Other...)
+	}
+	return result, nil
 }
 
 func versioned(id string) bool { return id != "" && id != "null" }
@@ -88,7 +118,7 @@ func (t *Target) checkBucket(ctx context.Context) error {
 	if !errors.As(err, &api) || api.ErrorCode() != "ObjectLockConfigurationNotFoundError" {
 		return fmt.Errorf("inspect bucket Object Lock configuration: %w", err)
 	}
-	if t.binding.PrivateEdgeETag != "" {
+	if t.binding.PrivateEdgeETag != "" || len(t.mirrorPaths) > 0 {
 		publicAccess, err := t.client.GetPublicAccessBlock(ctx, &awss3.GetPublicAccessBlockInput{Bucket: bucket, ExpectedBucketOwner: owner})
 		if err != nil {
 			return fmt.Errorf("inspect private bucket public access block: %w", err)
@@ -96,7 +126,7 @@ func (t *Target) checkBucket(ctx context.Context) error {
 		block := publicAccess.PublicAccessBlockConfiguration
 		if block == nil || !aws.ToBool(block.BlockPublicAcls) || !aws.ToBool(block.IgnorePublicAcls) ||
 			!aws.ToBool(block.BlockPublicPolicy) || !aws.ToBool(block.RestrictPublicBuckets) {
-			return fmt.Errorf("private-site requires all four S3 public access blocks")
+			return fmt.Errorf("private publication requires all four S3 public access blocks")
 		}
 	}
 	return nil

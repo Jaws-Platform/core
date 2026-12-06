@@ -146,3 +146,23 @@ func readOwnershipBinding(raw json.RawMessage, origin Binding) (*OwnershipBindin
 	}
 	return b, nil
 }
+
+// ReadMirrorBinding maps the owner's logical destination to its physical bucket.
+func ReadMirrorBinding(path, logical string) (Binding, error) {
+	var b struct {
+		Destination string `json:"destination"`
+		Bucket      string `json:"bucket"`
+		Region      string `json:"region"`
+		Owner       string `json:"expected_bucket_owner"`
+	}
+	if err := record.Read(path, &b); err != nil {
+		return Binding{}, fmt.Errorf("read mirror binding: %w", err)
+	}
+	if b.Destination != logical {
+		return Binding{}, fmt.Errorf("mirror binding does not match the platform write destination %q", logical)
+	}
+	if !generalPurposeBucket(b.Bucket) || !accountID.MatchString(b.Owner) || !regionName.MatchString(b.Region) {
+		return Binding{}, fmt.Errorf("mirror binding requires a general-purpose bucket, region and 12-digit expected_bucket_owner")
+	}
+	return Binding{Bucket: b.Bucket, Region: b.Region, Owner: b.Owner}, nil
+}

@@ -241,7 +241,7 @@ func showPreview(out io.Writer, preview site.Preview, label string, b config.Sit
 }
 
 func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
-	usage := "usage: jaws-core {validate|preview|publish|bucket|service|workforce|contacts} [options]"
+	usage := "usage: jaws-core {validate|preview|publish|mirror|bucket|service|workforce|contacts} [options]"
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -264,6 +264,8 @@ func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
 		err = runWorkforce(context.Background(), args[1:], out, stderr, observeWorkforce)
 	case "service":
 		err = runService(args[1:], out, stderr)
+	case "mirror":
+		err = runMirror(context.Background(), args[1:], out, stderr)
 	case "bucket":
 		err = runBucket(context.Background(), args[1:], out, stderr, openBucketProviders)
 	case "preview", "publish":
@@ -297,7 +299,7 @@ func runJAWS(args []string, out, stderr io.Writer) int {
 	const usage = `Usage: jaws <group> <subcommand> [options]
 
 Groups:
-  core    Validate declarations, preview or publish sites, and manage infrastructure
+  core    Validate declarations, preview or publish sites and mirrors, and manage infrastructure
   beacon  Inspect a deployed Beacon as a customer operator
 
 Run jaws <group> --help for group commands.`

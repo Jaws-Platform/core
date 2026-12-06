@@ -89,7 +89,7 @@ func PreviewTarget(ctx context.Context, req Request, build Build, target Target,
 	}
 	result := previewChanges(hashes, before, scope)
 	if !result.Blocked {
-		err = writePlan(planPath, plan{Context: req.context(target), Before: before, Build: hashes, Ownership: review})
+		err = jsonrecord.WriteNew(planPath, plan{Context: req.context(target), Before: before, Build: hashes, Ownership: review})
 	}
 	return result, err
 }
