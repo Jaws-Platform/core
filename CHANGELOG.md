@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.15.0](https://github.com/Jaws-Platform/core/compare/v0.14.0...v0.15.0) (2026-12-06)
+
+
+### Features
+
+* **cli:** apply reviewed private mirror plans ([#45](https://github.com/Jaws-Platform/core/issues/45)) ([fd6239f](https://github.com/Jaws-Platform/core/commit/fd6239fcaeea69bda8a31f65e1ba2020cdff08cd))
+* **cli:** execute approved existing bucket adoptions ([#44](https://github.com/Jaws-Platform/core/issues/44)) ([ac81973](https://github.com/Jaws-Platform/core/commit/ac81973f02ecf9653c43a63c37c9685d3b797a8d))
+* **cli:** review existing bucket adoption plans ([#42](https://github.com/Jaws-Platform/core/issues/42)) ([6ce04fd](https://github.com/Jaws-Platform/core/commit/6ce04fdddc4779e49ad86307ac514e8d209c7f79))
+
 ## [0.14.0](https://github.com/Jaws-Platform/core/compare/v0.13.0...v0.14.0) (2026-12-05)
 
 
