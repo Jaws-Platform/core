@@ -40,6 +40,7 @@ type Binding struct {
 	StateKMSKey   string `json:"state_kms_key,omitempty"`
 	StateKey      string `json:"state_key,omitempty"`
 	InitialModule string `json:"initial_module_sha256,omitempty"`
+	AdoptedConfig string `json:"adopted_config_sha256,omitempty"`
 }
 
 // BackendKey resolves the original v0.5 layout for bindings recorded before
@@ -166,6 +167,9 @@ func Apply(ctx context.Context, store Ledger, engine Engine, reviewed, current P
 		existing, err := store.Lookup(ctx, b.Project, b.Kind, b.Name)
 		if err != nil {
 			return nil, err
+		}
+		if b.AdoptedConfig != "" && (existing == nil || existing.Status != Ready || existing.Binding != b) {
+			return nil, errors.New("adopted bucket must complete the owner-approved handoff before ordinary apply")
 		}
 		if existing == nil {
 			if err := engine.PreflightNew(ctx, b); err != nil {

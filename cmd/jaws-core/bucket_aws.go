@@ -50,6 +50,13 @@ func (op bucketOperator) registryModule(b bucket.Binding) (bool, error) {
 }
 
 func (op bucketOperator) setModulePin(p *bucket.Plan, b bucket.Binding) error {
+	if b.AdoptedConfig != "" {
+		p.Module = bucketengine.AdoptedModuleDigest()
+		if b.InitialModule != p.Module {
+			return errors.New("adopted bucket module pin requires review")
+		}
+		return nil
+	}
 	registry, err := op.registryModule(b)
 	if err != nil {
 		return err
@@ -74,6 +81,17 @@ func (e awsBucketEngine) backend(b bucket.Binding) (*bucketengine.Engine, error)
 	backend, err := e.operator.recordedBackend(b, e.tooling)
 	if err != nil {
 		return nil, err
+	}
+	if b.AdoptedConfig != "" {
+		control, err := e.operator.adoptedConfig(b)
+		if err != nil {
+			return nil, err
+		}
+		engine, err := e.engine.WithBackend(backend.Bucket, backend.Region, backend.KMSKey, false)
+		if err != nil {
+			return nil, err
+		}
+		return engine.WithAdopted(control)
 	}
 	registry, err := e.operator.registryModule(b)
 	if err != nil {

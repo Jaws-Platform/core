@@ -87,6 +87,11 @@ func (e *Engine) installRoot(ctx context.Context, dir string) (run, error) {
 	if err := install(dir, e.archive, e.layout == childLayout); err != nil {
 		return r, err
 	}
+	if e.adopted != nil {
+		if err := os.WriteFile(filepath.Join(dir, "main.tf"), adoptedModule, 0600); err != nil {
+			return r, err
+		}
+	}
 	if e.layout == childLayout {
 		// The registry's Git transport also invokes system utilities. Fetch with
 		// an isolated home, no customer credentials, and only HTTPS enabled.
@@ -114,7 +119,15 @@ func (e *Engine) workspace(ctx context.Context, i Intent, c clients, dir string)
 	// Isolate config, plugin search paths, CLI arguments and workspaces from
 	// the current checkout. Use the same resolved tooling credentials as SDK.
 	r.env = []string{"HOME=" + dir, "PATH=" + dir, "TF_IN_AUTOMATION=true", "TF_INPUT=false", "AWS_EC2_METADATA_DISABLED=true", "AWS_REGION=" + e.cfg.StateRegion, "AWS_ACCESS_KEY_ID=" + cred.AccessKeyID, "AWS_SECRET_ACCESS_KEY=" + cred.SecretAccessKey, "AWS_SESSION_TOKEN=" + cred.SessionToken}
-	inputs := map[string]string{"account": i.Account, "region": i.Region, "provision_role": i.ProvisionRole, "session": "jaws-" + i.BindingID, "name": i.PhysicalName, "binding": i.BindingID, "data_role": i.DataRole, "recovery_role": i.RecoveryRole, "prefix": i.Prefix}
+	inputs := map[string]any{"account": i.Account, "region": i.Region, "provision_role": i.ProvisionRole, "session": "jaws-" + i.BindingID, "name": i.PhysicalName, "binding": i.BindingID, "data_role": i.DataRole, "recovery_role": i.RecoveryRole, "prefix": i.Prefix}
+	if e.adopted != nil {
+		delete(inputs, "binding")
+		delete(inputs, "data_role")
+		delete(inputs, "recovery_role")
+		delete(inputs, "prefix")
+		inputs["adopted_tags"] = e.adopted.Tags
+		inputs["adopted_policy"] = e.adopted.Policy
+	}
 	b, err := json.Marshal(inputs)
 	if err != nil {
 		return r, err
@@ -247,6 +260,9 @@ func (l layout) resume(ctx context.Context, r run, c clients, i Intent, tracked 
 // Ensure receives an admitted immutable reservation. Any error leaves the
 // reservation in place. Each command that changes state takes the S3 lock.
 func (e *Engine) Ensure(ctx context.Context, i Intent, previouslyReady bool) error {
+	if e.adopted != nil {
+		return e.ensureAdopted(ctx, i, previouslyReady)
+	}
 	if i.PhysicalName == e.cfg.StateBucket {
 		return errors.New("target is the protected state bucket")
 	}

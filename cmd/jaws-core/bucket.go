@@ -26,6 +26,8 @@ import (
 type bucketOperator struct {
 	QualifiedModules map[string]string `json:"qualified_modules,omitempty"`
 	LegacyPlans      map[string]string `json:"legacy_plans,omitempty"`
+	AdoptedConfigs   map[string]string `json:"adopted_configs,omitempty"`
+	operatorDir      string
 	// The planner and engine share one snapshot per invoked operation.
 	loadLegacyPlan map[string]func() (bucket.Plan, error)
 	StateKMSKey    string                             `json:"state_kms_key,omitempty"`
@@ -83,6 +85,11 @@ func (op bucketOperator) checkDataRoles() error {
 	privileged := map[string]bool{}
 	for project, targets := range op.Targets {
 		for _, t := range targets {
+			if t.DataRole == "" {
+				privileged[t.ProvisionRole] = true
+				privileged[t.RecoveryRole] = true
+				continue
+			}
 			if previous, exists := dataOwners[t.DataRole]; exists && previous != project {
 				return fmt.Errorf("data role shared by %q and %q", previous, project)
 			}
@@ -113,9 +120,12 @@ type bucketRequest struct {
 
 func runBucket(ctx context.Context, args []string, out, stderr io.Writer, open bucketOpener) error {
 	if len(args) == 0 {
-		return errors.New("usage: jaws-core bucket {bootstrap|preview|digest|apply|review-adoption|review-release|release} [options]")
+		return errors.New("usage: jaws-core bucket {bootstrap|preview|digest|apply|adopt-check|adoption-digest|adopt|review-adoption|review-release|release} [options]")
 	}
 	command := args[0]
+	if command == "adoption-digest" || command == "adopt-check" || command == "adopt" {
+		return runBucketAdopt(ctx, command, args[1:], out, stderr, open)
+	}
 	if command == "review-adoption" {
 		return reviewBucketAdoption(args[1:], out, stderr)
 	}
@@ -306,7 +316,11 @@ func (r bucketRequest) plan(ctx context.Context, reviewed bucket.Plan) (bucket.P
 		return p, false, err
 	}
 	t := r.op.Targets[project][grant.Environment]
-	if err := t.validate(grant.AccountID, tooling); err != nil {
+	if existing != nil && existing.Binding.AdoptedConfig != "" {
+		if err := t.validateAdopted(grant.AccountID, tooling); err != nil {
+			return p, false, err
+		}
+	} else if err := t.validate(grant.AccountID, tooling); err != nil {
 		return p, false, err
 	}
 	p.Action = "ensure"
@@ -333,6 +347,7 @@ func (r bucketRequest) plan(ctx context.Context, reviewed bucket.Plan) (bucket.P
 		// naming convention never changes this generation's identity or access.
 		b := existing.Binding
 		p.Binding.InitialModule = b.InitialModule
+		p.Binding.AdoptedConfig = b.AdoptedConfig
 		p.Binding.PhysicalName = b.PhysicalName
 		p.Binding.StateBucket, p.Binding.StateRegion = b.StateBucket, b.StateRegion
 		p.Binding.StateKMSKey, p.Binding.StateKey = b.StateKMSKey, b.StateKey
