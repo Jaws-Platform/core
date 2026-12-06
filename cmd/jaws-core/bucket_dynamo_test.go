@@ -10,6 +10,15 @@ import (
 
 // Run the same entry-point race against DynamoDB's transaction implementation.
 func TestBucketLastSlotDynamoDBLocal(t *testing.T) {
+	exerciseBucketLastSlot(t, newDynamoBucketFixture(t))
+}
+
+func TestBucketReaderDynamoDBLocal(t *testing.T) {
+	exerciseBucketReader(t, newDynamoBucketFixture(t))
+}
+
+func newDynamoBucketFixture(t *testing.T) *bucketFixture {
+	t.Helper()
 	f := newBucketFixture(t)
 	var op bucketOperator
 	must(t, record.Read(f.operator, &op))
@@ -17,5 +26,5 @@ func TestBucketLastSlotDynamoDBLocal(t *testing.T) {
 	var err error
 	f.ledger, err = bucketledger.Open(t.Context(), cfg, op.Table)
 	must(t, err)
-	exerciseBucketLastSlot(t, f)
+	return f
 }

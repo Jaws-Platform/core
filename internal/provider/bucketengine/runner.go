@@ -84,7 +84,7 @@ func (e *Engine) backendArgs(i Intent) ([]string, error) {
 
 func (e *Engine) installRoot(ctx context.Context, dir string) (run, error) {
 	r := run{dir: dir}
-	if err := install(dir, e.archive, e.layout == childLayout); err != nil {
+	if err := install(dir, e.archive, e.registryDigest); err != nil {
 		return r, err
 	}
 	if e.adopted != nil {
@@ -99,8 +99,8 @@ func (e *Engine) installRoot(ctx context.Context, dir string) (run, error) {
 		if _, err := r.tofu(ctx, "get", "-no-color"); err != nil {
 			return r, err
 		}
-		r.registryDigest = RegistryDigest
-		if err := verifyRegistry(dir, RegistryDigest); err != nil {
+		r.registryDigest = e.registryDigest
+		if err := verifyRegistry(dir, r.registryDigest); err != nil {
 			return r, err
 		}
 	}
@@ -120,6 +120,9 @@ func (e *Engine) workspace(ctx context.Context, i Intent, c clients, dir string)
 	// the current checkout. Use the same resolved tooling credentials as SDK.
 	r.env = []string{"HOME=" + dir, "PATH=" + dir, "TF_IN_AUTOMATION=true", "TF_INPUT=false", "AWS_EC2_METADATA_DISABLED=true", "AWS_REGION=" + e.cfg.StateRegion, "AWS_ACCESS_KEY_ID=" + cred.AccessKeyID, "AWS_SECRET_ACCESS_KEY=" + cred.SecretAccessKey, "AWS_SESSION_TOKEN=" + cred.SessionToken}
 	inputs := map[string]any{"account": i.Account, "region": i.Region, "provision_role": i.ProvisionRole, "session": "jaws-" + i.BindingID, "name": i.PhysicalName, "binding": i.BindingID, "data_role": i.DataRole, "recovery_role": i.RecoveryRole, "prefix": i.Prefix}
+	if i.ReaderRole != "" {
+		inputs["reader_role"] = i.ReaderRole
+	}
 	if e.adopted != nil {
 		delete(inputs, "binding")
 		delete(inputs, "data_role")
@@ -319,6 +322,11 @@ func (e *Engine) Ensure(ctx context.Context, i Intent, previouslyReady bool) err
 	}
 	if err := e.layout.checkPlan(raw, present, state.moving); err != nil {
 		return err
+	}
+	if e.registryDigest == RegistryDigest {
+		if err := checkPlannedPolicy(raw, i); err != nil {
+			return err
+		}
 	}
 	current, err := exists(ctx, c.bucket, i.PhysicalName, i.Account, i.Region)
 	if err != nil {

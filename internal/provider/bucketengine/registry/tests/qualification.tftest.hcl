@@ -19,3 +19,10 @@ run "reviewed_registry_plan" {
     error_message = "The registry module must use the physical name reviewed by Core."
   }
 }
+
+run "reviewed_reader_plan" {
+  command = plan
+  variables {
+    reader_role = "arn:aws:iam::111122223333:role/reader"
+  }
+}

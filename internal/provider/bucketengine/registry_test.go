@@ -226,7 +226,7 @@ func TestPublishedRegistryInstallation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err = e.WithBackend("example-state", "us-west-2", "", true)
+	e, err = e.WithBackend("example-state", "us-west-2", "", RegistryDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,6 +249,14 @@ func TestPublishedRegistryInstallation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("registry caller plan: %v\n%s", err, out)
 	}
+	checkRegistryPlans(t, out)
+}
+
+func checkRegistryPlans(t *testing.T, out []byte) {
+	t.Helper()
+	i := testIntent()
+	i.PhysicalName, i.Prefix = "results", "data/"
+	count := 0
 	for _, line := range bytes.Split(out, []byte("\n")) {
 		var event struct {
 			Type string
@@ -264,10 +272,18 @@ func TestPublishedRegistryInstallation(t *testing.T) {
 			if err := childLayout.checkPlan(event.Plan, false, false); err != nil {
 				t.Fatalf("production plan check: %v", err)
 			}
-			return
+			if count == 1 {
+				i.ReaderRole = "arn:aws:iam::111122223333:role/reader"
+			}
+			if err := checkPlannedPolicy(event.Plan, i); err != nil {
+				t.Fatalf("plan %d: %v", count, err)
+			}
+			count++
 		}
 	}
-	t.Fatal("OpenTofu did not emit a representative plan")
+	if count != 2 {
+		t.Fatalf("expected both the original and reader plans, got %d", count)
+	}
 }
 
 func TestConflictReleaseRequiresEmptyExpectedChild(t *testing.T) {

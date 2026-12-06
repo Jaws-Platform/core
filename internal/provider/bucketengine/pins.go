@@ -64,13 +64,22 @@ func moduleChecksum() string {
 //go:embed registry/main.tf
 var registryRoot []byte
 
-func install(dir string, archive []byte, registry bool) error {
+//go:embed registry/legacy/main.tf
+var legacyRegistryRoot []byte
+
+func install(dir string, archive []byte, digest string) error {
 	if moduleChecksum() != ModuleDigest {
 		return fmt.Errorf("embedded private-bucket module checksum mismatch")
 	}
 	files := map[string][]byte{"main.tf": registryRoot, ".terraform.lock.hcl": providerLock}
-	if !registry {
+	switch digest {
+	case RegistryDigest:
+	case LegacyRegistryDigest:
+		files["main.tf"] = legacyRegistryRoot
+	case "":
 		files["main.tf"], files["policy.json.tftpl"] = module, policyTemplate
+	default:
+		return fmt.Errorf("unreviewed private-bucket module digest")
 	}
 	for name, b := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0600); err != nil {

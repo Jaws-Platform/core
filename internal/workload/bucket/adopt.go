@@ -41,7 +41,7 @@ func (p AdoptionPlan) CheckApproval(key, signature string, now time.Time) error 
 	if err != nil || !now.Before(expires) {
 		return errors.New("adoption approval is expired or missing a deadline")
 	}
-	if p.Format != AdoptionFormat || p.Binding.AdoptedConfig == "" ||
+	if p.Format != AdoptionFormat || p.Binding.AdoptedConfig == "" || p.Binding.ReaderRole != "" ||
 		p.Limit < 1 || p.SourceKey == "" || p.SourceVersion == "" || p.SourceKey == p.Binding.BackendKey() {
 		return errors.New("invalid adopted bucket plan")
 	}
@@ -62,6 +62,9 @@ type AdoptionState interface {
 // Adopt changes only ownership records and the two protected state objects.
 // The caller has verified the native split, live bucket and owner signature.
 func Adopt(ctx context.Context, store Ledger, state AdoptionState, p AdoptionPlan, remaining, adopted []byte) (result *Record, failure error) {
+	if p.Binding.ReaderRole != "" {
+		return nil, errors.New("adoption preserves the existing policy and cannot add a reader role")
+	}
 	if fmt.Sprintf("%x", sha256.Sum256(remaining)) != p.RemainingSHA || fmt.Sprintf("%x", sha256.Sum256(adopted)) != p.AdoptedSHA {
 		return nil, errors.New("state payloads differ from the approved handoff")
 	}

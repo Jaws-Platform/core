@@ -1,6 +1,6 @@
 # Governed private bucket
 
-The released contract's `reports` example can request a bucket independently of a deployment. Its `results` declaration selects `private-bucket` in `prod`. The example platform requires separate approval in `prod` and gives standing approval in `dev`. The private bucket uses bucket-owner-enforced ownership, public-access blocking, SSE-S3 encryption, versioning and retention of object versions. The data role receives a single object prefix. The customer recovery role can list and retrieve versions.
+The released contract's `reports` example can request a bucket independently of a deployment. Its `results` declaration selects `private-bucket` in `prod`. The example platform requires separate approval in `prod` and gives standing approval in `dev`. The private bucket uses bucket-owner-enforced ownership, public-access blocking, SSE-S3 encryption, versioning and retention of object versions. The data role receives a single object prefix. An optional reader can retrieve current objects from that prefix by exact key. The customer recovery role can list and retrieve versions.
 
 ## Bind the customer stores
 
@@ -30,7 +30,20 @@ Bootstrap checks the table, protected bucket and assumed target account. Check I
 
 ## Select a qualified module
 
-Core supports the exact release `registry.opentofu.org/jaws-platform/private-bucket/aws` version `0.1.0`. Its source commit is `6a0cea71390a78f634f25cd407538621d25de87f`. Its reviewed contents have SHA-256 `d4cbcb75403ee9b8810fdad0eedea95b622478808f05b9c7fc1d369a0c5fecd4`. [Registry module](https://search.opentofu.org/module/jaws-platform/private-bucket/aws/latest) · [Tagged source](https://github.com/Jaws-Platform/terraform-aws-private-bucket/tree/v0.1.0)
+Core retains the exact release `registry.opentofu.org/jaws-platform/private-bucket/aws` version `0.1.0`. Its source commit is `6a0cea71390a78f634f25cd407538621d25de87f`. Its reviewed contents have SHA-256 `d4cbcb75403ee9b8810fdad0eedea95b622478808f05b9c7fc1d369a0c5fecd4`. [Registry module](https://search.opentofu.org/module/jaws-platform/private-bucket/aws/latest) · [Tagged source](https://github.com/Jaws-Platform/terraform-aws-private-bucket/tree/v0.1.0)
+
+For new allocations with a separate reader, use [version 0.2.0](https://github.com/Jaws-Platform/terraform-aws-private-bucket/tree/v0.2.0) of the same module. The release commit is `374dbb7a6ab7225b238d8fef2fdb6b55e99d89d6` and the reviewed tree SHA-256 is `4cb8b5693f966baeaded98c2633dac15261b4c7be6c21cf0df5f20ebd6038896`. Add both fields to the selected target in the protected operator JSON. This example uses a fictional role in the reports production account.
+
+```json
+{
+  "reader_role": "arn:aws:iam::333333333333:role/reports-prod-reader",
+  "new_bucket_module_sha256": "4cb8b5693f966baeaded98c2633dac15261b4c7be6c21cf0df5f20ebd6038896"
+}
+```
+
+The reader must be a distinct workload-account role dedicated to this project's read path. The bucket policy permits only `s3:GetObject` on current objects under the reviewed prefix, denies reads elsewhere and denies listing, version reads, writes and administration. Keep the reader's trust and identity grants scoped separately from the importer. The importer keeps its original conditional upload and read path. Only the independent recovery role has bucket-wide version access among these data identities.
+
+Review the reader ARN and prefix in the plan before signing. Core compares the saved OpenTofu policy to the approved permissions before apply and verifies the live policy before readiness. Qualify an exact-key read in a fresh session and check denied listing, version access and out-of-prefix reads. Test write denials without modifying production data. A new reader requires a new allocation on the reader-capable pin. Existing, adopted and interrupted bindings retain their recorded access. Changing the operator default cannot add a reader to an existing resource.
 
 For an existing binding, rehearse the six state moves on a restorable, isolated copy under the customer's authority and keep the qualification receipt privately. Verify both the copy's state and lock location before opening it. Record the reviewed plan showing all six previous addresses and child addresses, zero resource writes, the original bucket, roles, binding, backend identity, a version read by the independent recovery role and a clean second plan. Keep the original Core binary and operator binding available during qualification.
 
@@ -53,7 +66,7 @@ The same prefix applies in dev. Its collision fallback uses the dev account ID. 
 
 Preview holds on an inconclusive response, including an access denial. A fallback must itself be available and fit S3's 63-character limit. If another caller takes the reviewed name before reservation, apply stops. Generate a fresh preview and obtain any required approval. Previewing a bucket in `us-east-1` is supported. Core holds new global-namespace creates there because a same-account create racing the final check can succeed and reset an existing bucket's ACL. Existing owned buckets can still be verified and reconciled there. The generic workload targets use `us-west-2`. [S3 CreateBucket behavior](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html#API_CreateBucket_Errors)
 
-Review its settings, project, account, region, data role and prefix, recovery role, plan identity and policy revision. The protected approver reproduces the digest from the reviewed file and signs its ASCII bytes. This OpenSSL 3 example uses a protected PEM private key.
+Review its settings, project, account, region, data role, optional reader role, prefix, recovery role, plan identity and policy revision. The protected approver reproduces the digest from the reviewed file and signs its ASCII bytes. This OpenSSL 3 example uses a protected PEM private key.
 
 ```bash
 "$core" bucket digest --plan "$work/results.json" > "$work/reviewed-digest"
