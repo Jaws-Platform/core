@@ -288,6 +288,27 @@ func (e *Engine) Preflight(ctx context.Context, i Intent) error {
 	if err != nil {
 		return err
 	}
+	if e.adopted != nil {
+		// The adopted backend grants listing on the exact state prefix.
+		// Check the region and owner without a prefixless HeadBucket.
+		location, err := c.state.GetBucketLocation(ctx, &s3.GetBucketLocationInput{
+			Bucket: &e.cfg.StateBucket, ExpectedBucketOwner: &e.cfg.ToolingAccount,
+		})
+		if err != nil {
+			return err
+		}
+		region := string(location.LocationConstraint)
+		switch region {
+		case "":
+			region = "us-east-1"
+		case "EU":
+			region = "eu-west-1"
+		}
+		if region != e.cfg.StateRegion {
+			return errors.New("adopted backend is outside the bound region")
+		}
+		return checkStorage(ctx, c.state, e.cfg.StateBucket, e.cfg.ToolingAccount, true, e.cfg.StateKMSKey)
+	}
 	ok, err := exists(ctx, c.state, e.cfg.StateBucket, e.cfg.ToolingAccount, e.cfg.StateRegion)
 	if err != nil {
 		return err
