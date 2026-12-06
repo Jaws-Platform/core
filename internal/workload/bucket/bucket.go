@@ -192,6 +192,9 @@ func Apply(ctx context.Context, store Ledger, engine Engine, reviewed, current P
 			}
 			return nil, fmt.Errorf("provisioning incomplete, reservation %s remains charged: %w", b.ID, err)
 		}
+		if b.AdoptedConfig != "" && rec.Status == Ready {
+			return rec, nil
+		}
 		if err := store.Transition(ctx, b, rec.Status, Ready); err != nil {
 			return nil, err
 		}
