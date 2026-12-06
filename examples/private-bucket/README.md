@@ -101,3 +101,20 @@ jaws core bucket review-adoption --bucket example-existing-dataset \
 ```
 
 The review checks the source state digest, the six expected bucket resources, the original policy and tags, unchanged resource identities, and the complete remaining resource set. It rejects drift, changes, and imports in either plan. Keep the review with the independently verified source version, both native plans and the recorded identities. The review reads local files. Live takeover requires separately protected state and ledger changes, a Core execution binding for the retained policy, and independent recovery verification.
+
+## Execute an approved existing-bucket handoff
+
+Use the reviewed operator binding, with an `adopted_configs` entry keyed by binding ID. The referenced JSON contains the approved existing bucket policy and tags. An adopted target has a scoped account inspector and a separate recovery role. Its workload access is described by the pinned production policy.
+
+Store the plan beside `source.tfstate`, `normalized-source.tfstate`, `remaining.tfstate`, `adopted.tfstate`, `adopted-plan.json`, `remaining-plan.json`, and `legacy-writer-hold.json`. The original source state must match the independently recovered version. The hold records the source key and version, the legacy role ARN, and the digest of the protected state bucket policy containing the exact old-writer deny. The old and new states must be in the same enrolled versioned state bucket. Grant the executor only the two state keys and their native locks for the handoff.
+
+```sh
+jaws core bucket adopt-check --platform platform.hcl --project project.hcl \
+  --repository "$REPOSITORY" --operator operator.json --plan adoption-plan.json
+jaws core bucket adoption-digest --plan adoption-plan.json
+jaws core bucket adopt --platform platform.hcl --project project.hcl \
+  --repository "$REPOSITORY" --operator operator.json --plan adoption-plan.json \
+  --signature owner-release.sig
+```
+
+The protected owner signs the ASCII digest using the enrolled Ed25519 key. Keep the legacy executor held while the transfer is in flight. The executor verifies live access settings, reserves capacity, locks both states, conditionally writes the adopted state, updates the original state, reads both exact versions back and marks the binding ready. Retry the same signed plan after reconciling an interrupted run. Hold on unexpected state versions or locks. Preserve predecessor versions for recovery. After independent readback, remove temporary old-state write authority and use ordinary Core preview and apply to verify the ready binding. Adopted bindings hold on drift for a new protected review.

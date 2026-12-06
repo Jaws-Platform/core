@@ -23,6 +23,7 @@ type Engine struct {
 	cfg     Config
 	archive []byte
 	layout  layout
+	adopted *AdoptedConfig
 }
 
 var (
@@ -73,7 +74,13 @@ func (e *Engine) validate(i Intent) error {
 	if !prefixPath.MatchString(i.Prefix) || strings.Contains("/"+i.Prefix, "/../") || strings.Contains("/"+i.Prefix, "/./") {
 		return errors.New("data prefix requires literal, nonempty directory segments")
 	}
-	for _, target := range []string{i.ProvisionRole, i.DataRole, i.RecoveryRole} {
+	roles := []string{i.ProvisionRole, i.RecoveryRole}
+	if e.adopted == nil {
+		roles = append(roles, i.DataRole)
+	} else if i.DataRole != "" {
+		return errors.New("adopted data access comes from the pinned policy")
+	}
+	for _, target := range roles {
 		parts := role.FindStringSubmatch(target)
 		if parts == nil || (parts[1] != i.Account && !(target == i.RecoveryRole && parts[1] == e.cfg.ToolingAccount)) {
 			return errors.New("role does not belong to the bound account")
@@ -281,6 +288,27 @@ func (e *Engine) Preflight(ctx context.Context, i Intent) error {
 	if err != nil {
 		return err
 	}
+	if e.adopted != nil {
+		// The adopted backend grants listing on the exact state prefix.
+		// Check the region and owner without a prefixless HeadBucket.
+		location, err := c.state.GetBucketLocation(ctx, &s3.GetBucketLocationInput{
+			Bucket: &e.cfg.StateBucket, ExpectedBucketOwner: &e.cfg.ToolingAccount,
+		})
+		if err != nil {
+			return err
+		}
+		region := string(location.LocationConstraint)
+		switch region {
+		case "":
+			region = "us-east-1"
+		case "EU":
+			region = "eu-west-1"
+		}
+		if region != e.cfg.StateRegion {
+			return errors.New("adopted backend is outside the bound region")
+		}
+		return checkStorage(ctx, c.state, e.cfg.StateBucket, e.cfg.ToolingAccount, true, e.cfg.StateKMSKey)
+	}
 	ok, err := exists(ctx, c.state, e.cfg.StateBucket, e.cfg.ToolingAccount, e.cfg.StateRegion)
 	if err != nil {
 		return err
@@ -292,6 +320,10 @@ func (e *Engine) Preflight(ctx context.Context, i Intent) error {
 }
 
 func ready(ctx context.Context, c *s3.Client, i Intent) error {
+	return readyPolicy(ctx, c, i, policy(i))
+}
+
+func readyPolicy(ctx context.Context, c *s3.Client, i Intent, expectedPolicy string) error {
 	if err := checkStorage(ctx, c, i.PhysicalName, i.Account, false, ""); err != nil {
 		return err
 	}
@@ -314,7 +346,7 @@ func ready(ctx context.Context, c *s3.Client, i Intent) error {
 	if err != nil {
 		return err
 	}
-	return checkPolicy(aws.ToString(got.Policy), policy(i))
+	return checkPolicy(aws.ToString(got.Policy), expectedPolicy)
 }
 
 func (e *Engine) VerifyAbsent(ctx context.Context, i Intent) error {

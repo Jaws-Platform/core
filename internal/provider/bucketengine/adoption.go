@@ -68,32 +68,22 @@ func ReviewAdoption(bucketName, stateSHA string, state, adopted, remaining []byt
 
 	move := make(map[string]moveExpectation, len(addresses))
 	stay := make(map[string]moveExpectation)
-	seen := make(map[string]bool)
-	for _, r := range original.Resources {
-		if r.Module != "" || r.Mode != "managed" || !strings.HasPrefix(r.Provider, `provider["registry.opentofu.org/hashicorp/aws"]`) {
-			return result, errors.New("adoption review supports root AWS managed resources")
+	originalBindings, err := stateExpectations(original)
+	if err != nil {
+		return result, err
+	}
+	for addr, expectation := range originalBindings {
+		if expectation.attributes.text("bucket") == bucketName {
+			resourceType, _, _ := strings.Cut(addr, ".")
+			target := resourceType + ".private"
+			if !slices.Contains(addresses, target) || strings.Contains(addr, "[") ||
+				expectation.attributes.text("id") != bucketName || move[target].from != "" {
+				return result, fmt.Errorf("unsupported or ambiguous bucket resource at %s", addr)
+			}
+			move[target] = expectation
+			continue
 		}
-		for _, instance := range r.Instances {
-			a := instance.Attributes
-			addr := r.Type + "." + r.Name
-			if len(instance.IndexKey) != 0 {
-				addr += "[" + string(instance.IndexKey) + "]"
-			}
-			if a.text("id") == "" || instance.Deposed != "" || seen[addr] {
-				return result, fmt.Errorf("ambiguous resource identity at %s", addr)
-			}
-			seen[addr] = true
-			expectation := moveExpectation{from: addr, attributes: a}
-			if a.text("bucket") == bucketName {
-				target := r.Type + ".private"
-				if !slices.Contains(addresses, target) || len(instance.IndexKey) != 0 || a.text("id") != bucketName || move[target].from != "" {
-					return result, fmt.Errorf("unsupported or ambiguous bucket resource at %s", addr)
-				}
-				move[target] = expectation
-				continue
-			}
-			stay[addr] = expectation
-		}
+		stay[addr] = expectation
 	}
 	if len(move) != len(addresses) || move["aws_s3_bucket_policy.private"].attributes.text("policy") == "" {
 		return result, errors.New("source state must contain the bucket and all five companion resources")
@@ -205,4 +195,83 @@ func unmarshalAttribute(raw json.RawMessage, out any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	return decoder.Decode(out)
+}
+
+// CheckAdoptionPayloads confirms that the staged state writes match the two
+// reviewed plans and preserve both the source lineage and distinct new state.
+func CheckAdoptionPayloads(review AdoptionReview, source, remaining, adopted, adoptedPlan, remainingPlan []byte) error {
+	var before, old, next sourceAdoptionState
+	for _, candidate := range []struct {
+		raw   []byte
+		state *sourceAdoptionState
+	}{{source, &before}, {remaining, &old}, {adopted, &next}} {
+		if err := json.Unmarshal(candidate.raw, candidate.state); err != nil {
+			return err
+		}
+		if candidate.state.Version != 4 || candidate.state.Lineage == "" {
+			return errors.New("unrecognized adoption state format")
+		}
+	}
+	if old.Lineage != before.Lineage || old.Serial <= before.Serial || next.Lineage == old.Lineage || next.Serial < 0 {
+		return errors.New("adoption requires a newer original lineage and a separate target lineage")
+	}
+	original, err := stateExpectations(before)
+	if err != nil {
+		return err
+	}
+	for _, candidate := range []struct {
+		state sourceAdoptionState
+		plan  []byte
+		moves map[string]string
+	}{{old, remainingPlan, nil}, {next, adoptedPlan, review.Moves}} {
+		current, err := stateExpectations(candidate.state)
+		if err != nil {
+			return err
+		}
+		if candidate.moves == nil && len(current) != len(review.Remaining) ||
+			candidate.moves != nil && len(current) != len(candidate.moves) {
+			return errors.New("state payload does not contain exactly the reviewed resources")
+		}
+		if candidate.moves != nil {
+			for from, to := range candidate.moves {
+				if current[to].attributes.text("id") == "" || current[to].attributes.text("id") != original[from].attributes.text("id") {
+					return fmt.Errorf("adopted state identity differs at %s", to)
+				}
+			}
+		} else {
+			for _, addr := range review.Remaining {
+				if current[addr].attributes.text("id") == "" || current[addr].attributes.text("id") != original[addr].attributes.text("id") {
+					return fmt.Errorf("remaining state identity differs at %s", addr)
+				}
+			}
+		}
+		if err := unchangedAdoptionPlan(candidate.plan, current); err != nil {
+			return err
+		}
+	}
+	if len(original) != len(review.Moves)+len(review.Remaining) {
+		return errors.New("source inventory differs from the reviewed partition")
+	}
+	return nil
+}
+
+func stateExpectations(state sourceAdoptionState) (map[string]moveExpectation, error) {
+	expected := make(map[string]moveExpectation)
+	for _, resource := range state.Resources {
+		if resource.Module != "" || resource.Mode != "managed" ||
+			!strings.HasPrefix(resource.Provider, `provider["registry.opentofu.org/hashicorp/aws"]`) {
+			return nil, errors.New("unexpected resource provider in adoption state")
+		}
+		for _, instance := range resource.Instances {
+			addr := resource.Type + "." + resource.Name
+			if len(instance.IndexKey) != 0 {
+				addr += "[" + string(instance.IndexKey) + "]"
+			}
+			if expected[addr].from != "" || instance.Deposed != "" || instance.Attributes.text("id") == "" {
+				return nil, fmt.Errorf("invalid state instance at %s", addr)
+			}
+			expected[addr] = moveExpectation{from: addr, attributes: instance.Attributes}
+		}
+	}
+	return expected, nil
 }

@@ -169,7 +169,7 @@ func (s *Store) Reserve(ctx context.Context, b bucket.Binding, limit int) (*buck
 	row := key(b.Project, b.Kind, "binding/"+b.Name)
 	row["binding"] = str(string(data))
 	row["phase"] = str(bucket.InFlight)
-	err = s.transact(ctx,
+	writes := []types.TransactWriteItem{
 		types.TransactWriteItem{Update: &types.Update{
 			TableName: s.table, Key: key(b.Project, b.Kind, "quota"),
 			UpdateExpression:          aws.String("ADD occupied :one"),
@@ -179,7 +179,14 @@ func (s *Store) Reserve(ctx context.Context, b bucket.Binding, limit int) (*buck
 		types.TransactWriteItem{Put: &types.Put{TableName: s.table, Item: row, ConditionExpression: aws.String("attribute_not_exists(pk)")}},
 		types.TransactWriteItem{ConditionCheck: &types.ConditionCheck{TableName: s.table, Key: key(b.Project, b.Kind, "released/"+b.ID),
 			ConditionExpression: aws.String("attribute_not_exists(pk)")}},
-	)
+	}
+	if b.AdoptedConfig != "" {
+		claim := item{"pk": str("adopted-bucket/" + b.PhysicalName), "sk": str("owner"), "binding": str(string(data))}
+		writes = append(writes, types.TransactWriteItem{Put: &types.Put{
+			TableName: s.table, Item: claim, ConditionExpression: aws.String("attribute_not_exists(pk)"),
+		}})
+	}
+	err = s.transact(ctx, writes...)
 	if err == nil {
 		return &bucket.Record{Binding: b, Status: bucket.InFlight}, nil
 	}
@@ -225,14 +232,21 @@ func (s *Store) Release(ctx context.Context, b bucket.Binding, from string) erro
 	}
 	tombstone := key(b.Project, b.Kind, "released/"+b.ID)
 	tombstone["binding"] = str(string(data))
-	err = s.transact(ctx,
+	writes := []types.TransactWriteItem{
 		types.TransactWriteItem{Delete: &types.Delete{TableName: s.table, Key: key(b.Project, b.Kind, "binding/"+b.Name),
 			ConditionExpression:       aws.String("binding = :binding AND phase = :phase"),
 			ExpressionAttributeValues: item{":binding": str(string(data)), ":phase": str(from)}}},
 		types.TransactWriteItem{Update: &types.Update{TableName: s.table, Key: key(b.Project, b.Kind, "quota"), UpdateExpression: aws.String("ADD occupied :decrement"),
 			ConditionExpression: aws.String("occupied >= :one"), ExpressionAttributeValues: item{":decrement": num(-1), ":one": num(1)}}},
 		types.TransactWriteItem{Put: &types.Put{TableName: s.table, Item: tombstone, ConditionExpression: aws.String("attribute_not_exists(pk)")}},
-	)
+	}
+	if b.AdoptedConfig != "" {
+		writes = append(writes, types.TransactWriteItem{Delete: &types.Delete{
+			TableName: s.table, Key: item{"pk": str("adopted-bucket/" + b.PhysicalName), "sk": str("owner")},
+			ConditionExpression: aws.String("binding = :binding"), ExpressionAttributeValues: item{":binding": str(string(data))},
+		}})
+	}
+	err = s.transact(ctx, writes...)
 	if err != nil {
 		if row, readErr := s.get(ctx, key(b.Project, b.Kind, "released/"+b.ID)); readErr == nil && field(row, "binding") == string(data) {
 			return nil

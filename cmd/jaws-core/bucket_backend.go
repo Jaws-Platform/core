@@ -18,6 +18,7 @@ const legacyBucketModule = "56838243561869b8fc3c912b9349062fcdf77b62da066beb1901
 // plan once so verification and execution see the same backend. Unrelated
 // projects can still operate while an owner recovers a missing archive.
 func (op *bucketOperator) bindLegacyPlans(operatorPath string) {
+	op.operatorDir = filepath.Dir(operatorPath)
 	op.loadLegacyPlan = make(map[string]func() (bucket.Plan, error), len(op.LegacyPlans))
 	for id, path := range op.LegacyPlans {
 		if !filepath.IsAbs(path) {
