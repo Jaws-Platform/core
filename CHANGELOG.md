@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/Jaws-Platform/core/compare/v0.16.0...v0.17.0) (2026-12-06)
+
+
+### Features
+
+* **cli:** bind a dedicated read-only role to new private buckets ([6bdbc03](https://github.com/Jaws-Platform/core/commit/6bdbc03c3e5a464ed4203c05ab0db786391a1786))
+
 ## [0.16.0](https://github.com/Jaws-Platform/core/compare/v0.15.0...v0.16.0) (2026-12-06)
 
 
