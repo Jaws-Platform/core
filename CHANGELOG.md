@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.16.0](https://github.com/Jaws-Platform/core/compare/v0.15.0...v0.16.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **contract:** resolve application placement and project infrastructure grants
+
+### Features
+
+* **contract:** resolve application placement and project infrastructure grants ([a1d4f7c](https://github.com/Jaws-Platform/core/commit/a1d4f7cf3728d14d6420a9bc5e2ba8f6d4850623))
+
 ## [0.15.0](https://github.com/Jaws-Platform/core/compare/v0.14.0...v0.15.0) (2026-12-06)
 
 
