@@ -33,6 +33,7 @@ func (e Engine) WithAdopted(c AdoptedConfig) (*Engine, error) {
 		return nil, errors.New("invalid adopted bucket controls")
 	}
 	e.layout = rootLayout
+	e.registryDigest = ""
 	e.adopted = &c
 	return &e, nil
 }

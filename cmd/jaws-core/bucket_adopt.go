@@ -24,7 +24,7 @@ import (
 
 func (t bucketTarget) validateAdopted(account, tooling string) error {
 	recovery := roleAccount(t.RecoveryRole)
-	if t.DataRole != "" || t.Account != account || roleAccount(t.ProvisionRole) != account ||
+	if t.DataRole != "" || t.ReaderRole != "" || t.Account != account || roleAccount(t.ProvisionRole) != account ||
 		(recovery != account && recovery != tooling) || t.ProvisionRole == t.RecoveryRole ||
 		!safePrefix.MatchString(t.Prefix) || !regionName.MatchString(t.Region) {
 		return errors.New("invalid existing bucket provisioning, recovery, or prefix binding")

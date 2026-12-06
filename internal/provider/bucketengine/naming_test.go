@@ -167,7 +167,7 @@ func TestKnownCreateCollisionDiagnostic(t *testing.T) {
 
 func TestRecordedStateAndLockTargets(t *testing.T) {
 	e := Engine{cfg: Config{StateBucket: "new-state", StateRegion: "us-west-2", ToolingAccount: "444455556666"}}
-	saved, err := e.WithBackend("old-state", "us-east-1", "", false)
+	saved, err := e.WithBackend("old-state", "us-east-1", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

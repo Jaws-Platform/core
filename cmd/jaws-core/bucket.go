@@ -46,6 +46,7 @@ type bucketTarget struct {
 	Region          string `json:"region"`
 	ProvisionRole   string `json:"provision_role"`
 	DataRole        string `json:"data_role"`
+	ReaderRole      string `json:"reader_role,omitempty"`
 	RecoveryRole    string `json:"recovery_role"`
 	Prefix          string `json:"prefix"`
 }
@@ -67,11 +68,13 @@ func roleAccount(value string) string {
 
 func (t bucketTarget) validate(account, tooling string) error {
 	recovery := roleAccount(t.RecoveryRole)
-	if t.Account != account || roleAccount(t.ProvisionRole) != account || roleAccount(t.DataRole) != account || (recovery != account && recovery != tooling) {
+	if t.Account != account || roleAccount(t.ProvisionRole) != account || roleAccount(t.DataRole) != account ||
+		(t.ReaderRole != "" && roleAccount(t.ReaderRole) != account) || (recovery != account && recovery != tooling) {
 		return errors.New("target roles must belong to the enrolled account; recovery can also use the tooling account")
 	}
-	if t.ProvisionRole == t.DataRole || t.ProvisionRole == t.RecoveryRole || t.DataRole == t.RecoveryRole {
-		return errors.New("provisioning, data and recovery require distinct roles")
+	if t.ProvisionRole == t.DataRole || t.ProvisionRole == t.RecoveryRole || t.DataRole == t.RecoveryRole ||
+		(t.ReaderRole != "" && (t.ReaderRole == t.DataRole || t.ReaderRole == t.ProvisionRole || t.ReaderRole == t.RecoveryRole)) {
+		return errors.New("provisioning, data, reader and recovery require distinct roles")
 	}
 	if !safePrefix.MatchString(t.Prefix) || !regionName.MatchString(t.Region) {
 		return errors.New("invalid target prefix or region")
@@ -79,28 +82,31 @@ func (t bucketTarget) validate(account, tooling string) error {
 	return nil
 }
 
-// A shared data role would grant one project's identity the other project's prefix.
+// Each workload identity belongs to one project and one access level, even
+// when the operator serves multiple projects in the same account.
 func (op bucketOperator) checkDataRoles() error {
-	dataOwners := map[string]string{}
+	type owner struct{ project, access string }
+	workloads := map[string]owner{}
 	privileged := map[string]bool{}
 	for project, targets := range op.Targets {
 		for _, t := range targets {
-			if t.DataRole == "" {
-				privileged[t.ProvisionRole] = true
-				privileged[t.RecoveryRole] = true
-				continue
-			}
-			if previous, exists := dataOwners[t.DataRole]; exists && previous != project {
-				return fmt.Errorf("data role shared by %q and %q", previous, project)
-			}
-			dataOwners[t.DataRole] = project
 			privileged[t.ProvisionRole] = true
 			privileged[t.RecoveryRole] = true
+			for access, role := range map[string]string{"data": t.DataRole, "reader": t.ReaderRole} {
+				if role == "" {
+					continue
+				}
+				next := owner{project, access}
+				if previous, exists := workloads[role]; exists && previous != next {
+					return fmt.Errorf("workload role shared by %q (%s) and %q (%s)", previous.project, previous.access, project, access)
+				}
+				workloads[role] = next
+			}
 		}
 	}
-	for role := range dataOwners {
+	for role, use := range workloads {
 		if privileged[role] {
-			return fmt.Errorf("data role %q also has a provisioning or recovery binding", role)
+			return fmt.Errorf("%s role %q also has a provisioning or recovery binding", use.access, role)
 		}
 	}
 	return nil
@@ -343,7 +349,7 @@ func (r bucketRequest) plan(ctx context.Context, reviewed bucket.Plan) (bucket.P
 	p.Binding = bucket.Binding{
 		ID: id, Project: project, Kind: bucket.Kind, Name: name, Offering: grant.Offering, Environment: grant.Environment,
 		Account: t.Account, Region: t.Region,
-		ProvisionRole: t.ProvisionRole, DataRole: t.DataRole, RecoveryRole: t.RecoveryRole, Prefix: t.Prefix,
+		ProvisionRole: t.ProvisionRole, DataRole: t.DataRole, ReaderRole: t.ReaderRole, RecoveryRole: t.RecoveryRole, Prefix: t.Prefix,
 	}
 	if existing != nil {
 		// Re-evaluate the grant and target authority above. A change in the

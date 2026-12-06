@@ -33,15 +33,21 @@ provider "aws" {
   }
 }
 
+variable "reader_role" {
+  type    = string
+  default = ""
+}
+
 module "private_bucket" {
   source  = "registry.opentofu.org/jaws-platform/private-bucket/aws"
-  version = "0.1.0"
+  version = "0.2.0"
 
   name           = var.name
   binding        = var.binding
   provision_role = var.provision_role
   recovery_role  = var.recovery_role
   data_role      = var.data_role
+  reader_role    = var.reader_role
   prefix         = var.prefix
 }
 

@@ -33,6 +33,7 @@ type Binding struct {
 	Region        string `json:"region"`
 	ProvisionRole string `json:"provision_role"`
 	DataRole      string `json:"data_role"`
+	ReaderRole    string `json:"reader_role,omitempty"`
 	RecoveryRole  string `json:"recovery_role"`
 	Prefix        string `json:"prefix"`
 	StateBucket   string `json:"state_bucket,omitempty"`

@@ -14,12 +14,15 @@ import (
 )
 
 const (
-	RegistrySource  = "registry.opentofu.org/jaws-platform/private-bucket/aws"
-	RegistryVersion = "0.1.0"
-	RegistryCommit  = "6a0cea71390a78f634f25cd407538621d25de87f"
-	RegistryDigest  = "d4cbcb75403ee9b8810fdad0eedea95b622478808f05b9c7fc1d369a0c5fecd4"
-	childName       = "module.private_bucket"
-	moduleDir       = ".terraform/modules/private_bucket"
+	RegistrySource        = "registry.opentofu.org/jaws-platform/private-bucket/aws"
+	RegistryVersion       = "0.2.0"
+	RegistryCommit        = "374dbb7a6ab7225b238d8fef2fdb6b55e99d89d6"
+	RegistryDigest        = "4cb8b5693f966baeaded98c2633dac15261b4c7be6c21cf0df5f20ebd6038896"
+	LegacyRegistryVersion = "0.1.0"
+	LegacyRegistryCommit  = "6a0cea71390a78f634f25cd407538621d25de87f"
+	LegacyRegistryDigest  = "d4cbcb75403ee9b8810fdad0eedea95b622478808f05b9c7fc1d369a0c5fecd4"
+	childName             = "module.private_bucket"
+	moduleDir             = ".terraform/modules/private_bucket"
 )
 
 // Hash the complete installed release tree, including dotfiles. Use only regular
@@ -63,6 +66,10 @@ func treeDigest(dir string) (string, error) {
 }
 
 func verifyRegistry(dir, digest string) error {
+	version := RegistryVersion
+	if digest == LegacyRegistryDigest {
+		version = LegacyRegistryVersion
+	}
 	data, err := os.ReadFile(filepath.Join(dir, ".terraform/modules/modules.json"))
 	if err != nil {
 		return err
@@ -82,7 +89,7 @@ func verifyRegistry(dir, digest string) error {
 			}
 			root = true
 		case "private_bucket":
-			if found || m.Source != RegistrySource || m.Version != RegistryVersion || m.Dir != moduleDir {
+			if found || m.Source != RegistrySource || m.Version != version || m.Dir != moduleDir {
 				return errors.New("private-bucket installation differs from the reviewed source, version or path")
 			}
 			found = true

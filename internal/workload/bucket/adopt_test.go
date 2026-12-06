@@ -105,6 +105,14 @@ func TestAdoptStateOnly(t *testing.T) {
 			}
 		})
 	}
+	t.Run("new reader", func(t *testing.T) {
+		f := fixture()
+		changed := p
+		changed.Binding.ReaderRole = "arn:aws:iam::333333333333:role/reader"
+		if _, err := Adopt(t.Context(), f, f, changed, oldBytes, newBytes); err == nil || len(f.calls) != 0 {
+			t.Fatalf("adoption modified reader access: %+v %v", f, err)
+		}
+	})
 	t.Run("foreign target", func(t *testing.T) {
 		f := fixture()
 		f.versions["new"] = AdoptionVersion{Version: "another", ETag: "another", SHA: "another"}

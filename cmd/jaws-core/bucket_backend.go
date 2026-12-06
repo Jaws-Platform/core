@@ -39,6 +39,9 @@ func (op bucketOperator) recordedBackend(b bucket.Binding, tooling string) (buck
 		}
 		return bucketBackend{b.StateBucket, b.StateRegion, b.StateKMSKey}, nil
 	}
+	if b.ReaderRole != "" {
+		return bucketBackend{}, fmt.Errorf("legacy binding %s cannot include a reader role", b.ID)
+	}
 	load := op.loadLegacyPlan[b.ID]
 	if load == nil {
 		return bucketBackend{}, fmt.Errorf("legacy binding %s requires its archived v0.5 ensure plan in the protected operator's legacy_plans", b.ID)

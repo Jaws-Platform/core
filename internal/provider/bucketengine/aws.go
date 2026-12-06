@@ -18,12 +18,13 @@ import (
 )
 
 type Config struct{ TofuPath, StateBucket, StateRegion, ToolingAccount, StateKMSKey string }
-type Intent struct{ BindingID, PhysicalName, Account, Region, ProvisionRole, DataRole, RecoveryRole, Prefix, StateKey string }
+type Intent struct{ BindingID, PhysicalName, Account, Region, ProvisionRole, DataRole, ReaderRole, RecoveryRole, Prefix, StateKey string }
 type Engine struct {
-	cfg     Config
-	archive []byte
-	layout  layout
-	adopted *AdoptedConfig
+	cfg            Config
+	archive        []byte
+	layout         layout
+	registryDigest string
+	adopted        *AdoptedConfig
 }
 
 var (
@@ -58,9 +59,15 @@ func New(cfg Config) (*Engine, error) {
 
 // WithBackend selects the reservation's protected state location while retaining
 // the verified executable and the enrolled tooling account.
-func (e Engine) WithBackend(bucket, region, kmsKey string, registry bool) (*Engine, error) {
+func (e Engine) WithBackend(bucket, region, kmsKey, digest string) (*Engine, error) {
 	e.cfg.StateBucket, e.cfg.StateRegion, e.cfg.StateKMSKey = bucket, region, kmsKey
-	e.layout = layout(registry)
+	switch digest {
+	case "", LegacyRegistryDigest, RegistryDigest:
+		e.registryDigest = digest
+		e.layout = layout(digest != "")
+	default:
+		return nil, errors.New("unreviewed private-bucket module digest")
+	}
 	if err := e.cfg.validate(); err != nil {
 		return nil, err
 	}
@@ -77,17 +84,25 @@ func (e *Engine) validate(i Intent) error {
 	roles := []string{i.ProvisionRole, i.RecoveryRole}
 	if e.adopted == nil {
 		roles = append(roles, i.DataRole)
-	} else if i.DataRole != "" {
+		if i.ReaderRole != "" {
+			if e.registryDigest != RegistryDigest || e.layout != childLayout {
+				return errors.New("reader role requires the reviewed reader-capable registry module")
+			}
+			roles = append(roles, i.ReaderRole)
+		}
+	} else if i.DataRole != "" || i.ReaderRole != "" {
 		return errors.New("adopted data access comes from the pinned policy")
 	}
+	seen := make(map[string]bool)
 	for _, target := range roles {
+		if seen[target] {
+			return errors.New("provisioning, data, reader and recovery roles must be distinct")
+		}
+		seen[target] = true
 		parts := role.FindStringSubmatch(target)
 		if parts == nil || (parts[1] != i.Account && !(target == i.RecoveryRole && parts[1] == e.cfg.ToolingAccount)) {
 			return errors.New("role does not belong to the bound account")
 		}
-	}
-	if i.ProvisionRole == i.RecoveryRole || i.ProvisionRole == i.DataRole || i.DataRole == i.RecoveryRole {
-		return errors.New("provisioning, data and recovery roles must be distinct")
 	}
 	return nil
 }
