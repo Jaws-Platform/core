@@ -16,6 +16,29 @@ var moduleFiles embed.FS
 // Prepare writes one complete bundle into a new directory. The caller resolves
 // and validates the enrollment before supplying its variables and review.
 func Prepare(dir string, variables, review any) error {
+	return writeBundle(dir, func(bundle *os.Root) error {
+		files, err := moduleFiles.ReadDir("module")
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			data, err := moduleFiles.ReadFile("module/" + file.Name())
+			if err != nil {
+				return err
+			}
+			if err := bundle.WriteFile(file.Name(), data, 0600); err != nil {
+				return err
+			}
+		}
+
+		if err := writeJSON(bundle, "tooling.auto.tfvars.json", variables); err != nil {
+			return err
+		}
+		return writeJSON(bundle, "enrollment-review.json", review)
+	})
+}
+
+func writeBundle(dir string, write func(*os.Root) error) error {
 	dir = filepath.Clean(dir)
 	parent, err := os.OpenRoot(filepath.Dir(dir))
 	if err != nil {
@@ -45,30 +68,8 @@ func Prepare(dir string, variables, review any) error {
 		return err
 	}
 	defer bundle.Close()
-	files, err := moduleFiles.ReadDir("module")
-	if err != nil {
+	if err := write(bundle); err != nil {
 		return err
-	}
-	for _, file := range files {
-		data, err := moduleFiles.ReadFile("module/" + file.Name())
-		if err != nil {
-			return err
-		}
-		if err := bundle.WriteFile(file.Name(), data, 0600); err != nil {
-			return err
-		}
-	}
-	for _, document := range []struct {
-		name  string
-		value any
-	}{{"tooling.auto.tfvars.json", variables}, {"enrollment-review.json", review}} {
-		data, err := json.MarshalIndent(document.value, "", "  ")
-		if err != nil {
-			return fmt.Errorf("%s: %w", document.name, err)
-		}
-		if err := bundle.WriteFile(document.name, append(data, '\n'), 0600); err != nil {
-			return err
-		}
 	}
 	// Use the same open parent even if an ancestor was renamed. A competing
 	// writer may have published a bundle or created an empty directory by now.
@@ -82,4 +83,12 @@ func Prepare(dir string, variables, review any) error {
 	}
 	published = true
 	return nil
+}
+
+func writeJSON(bundle *os.Root, name string, value any) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return bundle.WriteFile(name, append(data, '\n'), 0600)
 }

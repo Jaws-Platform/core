@@ -1,0 +1,160 @@
+{
+  "account_id": "111111111111",
+  "region": "us-west-2",
+  "create_ecs_service_linked_role": true,
+  "bootstrap": {
+    "bootstrap_role_arn": "arn:aws:iam::111111111111:role/example-tooling-bootstrap",
+    "bucket_name": "example-tooling-state-111111111111-us-west-2-an",
+    "roots": {
+      "foundation": {
+        "key": "release-tooling/foundation.tfstate",
+        "writer_role_name": "example-tooling-foundation-state",
+        "writer_trust": {
+          "principal_arn": "arn:aws:iam::222222222222:role/example-platform-owner"
+        }
+      },
+      "runtime": {
+        "key": "release-tooling/runtime.tfstate",
+        "writer_role_name": "example-tooling-runtime-state",
+        "writer_trust": {
+          "principal_arn": "arn:aws:iam::222222222222:role/example-platform-owner"
+        }
+      }
+    },
+    "recovery": {
+      "role_name": "example-tooling-state-recovery",
+      "trust": {
+        "principal_arn": "arn:aws:iam::333333333333:role/example-recovery-owner"
+      }
+    }
+  },
+  "foundation": {
+    "name": "example-tooling",
+    "network": {
+      "managed": {
+        "availability_zone_id": "usw2-az1",
+        "vpc_cidr": "10.80.0.0/24",
+        "public_subnet_cidr": "10.80.0.0/26",
+        "private_subnet_cidr": "10.80.0.64/26"
+      }
+    },
+    "beacon_role_name": "example-beacon",
+    "release_table_name": "example-release-records",
+    "worker_repository_name": "example-tooling/worker"
+  },
+  "runtime": {
+    "cluster_name": "example-tooling",
+    "service_name": "example-beacon",
+    "table_name": "example-release-records",
+    "task_execution_role_name": "example-beacon-execution",
+    "beacon_role_name": "example-beacon",
+    "beacon_image": "public.ecr.aws/y5x7d1s2/jaws/beacon@sha256:a67d3226f0582b26ff2559ebf2f71d3d91824fb9d1447109ab7e7a7acc188808",
+    "qualification": {
+      "project_name": "example-wake-check",
+      "function_name": "example-wake-worker",
+      "role_name": "example-wake-worker",
+      "queue_name": "example-wake-receipts",
+      "audit_bucket_name": "example-tooling-audit-111111111111-us-west-2-an",
+      "trail_name": "example-wake-audit",
+      "audit_prefix": "release-tooling/wake-audit"
+    },
+    "permissions_boundaries": {
+      "task_execution": "arn:aws:iam::111111111111:policy/example-beacon-execution",
+      "beacon": "arn:aws:iam::111111111111:policy/example-beacon",
+      "workers": {
+        "example-wake-check": "arn:aws:iam::111111111111:policy/example-wake-worker"
+      }
+    }
+  },
+  "worker": {
+    "source": "public.ecr.aws/y5x7d1s2/jaws/worker@sha256:e9b2debf1f3f718aa459c6bd9dbee612483ee635ed70feeef29190f77618b76b",
+    "tag": "v0.1.0"
+  },
+  "profiles": {
+    "bootstrap": "example-tooling-bootstrap",
+    "foundation": "example-tooling-foundation",
+    "foundation_state": "example-tooling-foundation-state",
+    "runtime": "example-tooling-runtime",
+    "runtime_state": "example-tooling-runtime-state",
+    "publisher": "example-tooling-publisher",
+    "recovery": "example-tooling-state-recovery"
+  },
+  "role_arns": {
+    "foundation": "arn:aws:iam::111111111111:role/example-tooling-foundation",
+    "runtime": "arn:aws:iam::111111111111:role/example-tooling-runtime",
+    "publisher": "arn:aws:iam::111111111111:role/example-tooling-publisher"
+  },
+  "boundary_policies": {
+    "example-beacon-execution": {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+          "Resource": "arn:aws:logs:us-west-2:111111111111:log-group:/aws/ecs/example-beacon:log-stream:*"
+        }
+      ]
+    },
+    "example-beacon": {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Action": "dynamodb:Query",
+          "Resource": "arn:aws:dynamodb:us-west-2:111111111111:table/example-release-records",
+          "Condition": {
+            "ForAllValues:StringEquals": {"dynamodb:LeadingKeys": ["example-wake-check"]},
+            "Null": {"dynamodb:LeadingKeys": "false"}
+          }
+        },
+        {
+          "Effect": "Allow",
+          "Action": "lambda:InvokeFunction",
+          "Resource": "arn:aws:lambda:us-west-2:111111111111:function:example-wake-worker"
+        }
+      ]
+    },
+    "example-wake-worker": {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Action": ["dynamodb:GetItem", "dynamodb:Query"],
+          "Resource": "arn:aws:dynamodb:us-west-2:111111111111:table/example-release-records",
+          "Condition": {
+            "ForAllValues:StringEquals": {"dynamodb:LeadingKeys": ["example-wake-check"]},
+            "Null": {"dynamodb:LeadingKeys": "false"}
+          }
+        },
+        {
+          "Effect": "Allow",
+          "Action": "dynamodb:UpdateItem",
+          "Resource": "arn:aws:dynamodb:us-west-2:111111111111:table/example-release-records",
+          "Condition": {
+            "ForAllValues:StringEquals": {
+              "dynamodb:LeadingKeys": ["example-wake-check"],
+              "dynamodb:Attributes": ["project", "release_id", "version", "current_attempt", "progress", "next_check_at"]
+            },
+            "StringEqualsIfExists": {"dynamodb:ReturnValues": "NONE"},
+            "Null": {"dynamodb:LeadingKeys": "false", "dynamodb:Attributes": "false"}
+          }
+        },
+        {
+          "Effect": "Allow",
+          "Action": ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+          "Resource": "arn:aws:ecr:us-west-2:111111111111:repository/example-tooling/worker"
+        },
+        {
+          "Effect": "Allow",
+          "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+          "Resource": "arn:aws:logs:us-west-2:111111111111:log-group:/aws/lambda/example-wake-worker:log-stream:*"
+        },
+        {
+          "Effect": "Allow",
+          "Action": "sqs:SendMessage",
+          "Resource": "arn:aws:sqs:us-west-2:111111111111:example-wake-receipts"
+        }
+      ]
+    }
+  }
+}
