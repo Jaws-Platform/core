@@ -63,7 +63,7 @@ func TestProjectNamePrefixAcrossEnvironments(t *testing.T) {
 				if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(source), `"prod"`, `"`+env+`"`)), 0600); err != nil {
 					t.Fatal(err)
 				}
-				proj, err := platform.LoadProject(path, platform.Onboarding[project].Repository)
+				proj, err := platform.LoadProject(path, platform.Projects[project].Repository)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -91,7 +91,7 @@ func TestBucketPolicyRevisionAndOfferingGrant(t *testing.T) {
 		return p
 	}
 	old := load()
-	types := filepath.Join(root, "platform/registries/resource_types.hcl")
+	types := filepath.Join(root, "platform/registries/infrastructure.hcl")
 	data, err := os.ReadFile(types)
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestBucketPolicyRevisionAndOfferingGrant(t *testing.T) {
 	if err := os.WriteFile(request, []byte(strings.Replace(string(data), "private-bucket", "other-bucket", 1)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := current.LoadProject(request, ""); err == nil || !strings.Contains(err.Error(), "resource_types") {
+	if _, err := current.LoadProject(request, ""); err == nil || !strings.Contains(err.Error(), "infrastructure") {
 		t.Fatalf("expected rejection of registered but ungranted alias, got %v", err)
 	}
 }

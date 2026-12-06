@@ -316,6 +316,9 @@ func (r bucketRequest) plan(ctx context.Context, reviewed bucket.Plan) (bucket.P
 		return p, false, err
 	}
 	t := r.op.Targets[project][grant.Environment]
+	if err := checkApplicationRegion(grant.Region, t.Region); err != nil {
+		return p, false, err
+	}
 	if existing != nil && existing.Binding.AdoptedConfig != "" {
 		if err := t.validateAdopted(grant.AccountID, tooling); err != nil {
 			return p, false, err

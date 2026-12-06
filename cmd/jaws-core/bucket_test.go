@@ -258,12 +258,12 @@ func (f *bucketFixture) requireApprovalHold(t *testing.T, path, sig, want string
 
 func TestBucketGrantEntryPoints(t *testing.T) {
 	for _, tc := range []struct{ name, field string }{
-		{"absent-grant", "resource_grants"}, {"environment", "environments"}, {"name", "allowed_names"}, {"versioning", "versioning"}, {"offering", "resource_types"},
+		{"absent-grant", "resource_grants"}, {"environment", "environments"}, {"name", "allowed_names"}, {"versioning", "versioning"}, {"offering", "infrastructure"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newBucketFixture(t)
 			if tc.name == "offering" {
-				types := filepath.Join(f.root, "platform/registries/resource_types.hcl")
+				types := filepath.Join(f.root, "platform/registries/infrastructure.hcl")
 				src := read(t, types)
 				write(t, types, src+"\n"+strings.Replace(src, "private-bucket", "other-bucket", 1))
 				replace(t, f.project, "private-bucket", "other-bucket")
@@ -304,7 +304,7 @@ func TestBucketProtectedApproval(t *testing.T) {
 	sig = f.sign(t, p)
 
 	// Change a registry while keeping the reviewed declaration and platform entry file intact.
-	replace(t, filepath.Join(f.root, "platform/registries/onboarding.hcl"), "max_per_project      = 2", "max_per_project      = 3")
+	replace(t, filepath.Join(f.root, "platform/registries/projects.hcl"), "max_per_project      = 2", "max_per_project      = 3")
 	f.requireApprovalHold(t, path, sig, "preview again")
 	path, p = f.preview(t, "results")
 	f.requireApprovalHold(t, path, sig, "approval required")
@@ -321,8 +321,8 @@ func TestBucketLastSlotAndReenrollment(t *testing.T) {
 
 func exerciseBucketLastSlot(t *testing.T, f *bucketFixture) {
 	t.Helper()
-	reg := filepath.Join(f.root, "platform/registries/onboarding.hcl")
-	offerings := filepath.Join(f.root, "platform/registries/resource_types.hcl")
+	reg := filepath.Join(f.root, "platform/registries/projects.hcl")
+	offerings := filepath.Join(f.root, "platform/registries/infrastructure.hcl")
 	src := read(t, offerings)
 	write(t, offerings, src+"\n"+strings.Replace(src, "private-bucket", "other-bucket", 1))
 	replace(t, reg, "[\"private-bucket\"]", "[\"private-bucket\", \"other-bucket\"]")
@@ -373,7 +373,7 @@ func exerciseBucketLastSlot(t *testing.T, f *bucketFixture) {
 func TestBucketZeroPausesNewCreation(t *testing.T) {
 	f := newBucketFixture(t)
 	replace(t, f.project, "\"prod\"", "\"dev\"")
-	reg := filepath.Join(f.root, "platform/registries/onboarding.hcl")
+	reg := filepath.Join(f.root, "platform/registries/projects.hcl")
 	path, previous := f.preview(t, "results")
 	replace(t, reg, "max_per_project      = 2", "max_per_project      = 0")
 	_, err := f.call("apply", "results", path)

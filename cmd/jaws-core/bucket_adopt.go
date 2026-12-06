@@ -172,6 +172,9 @@ var adoptionSHA = regexp.MustCompile(`^[0-9a-f]{64}$`)
 func checkAdoptionEnrollment(p bucket.AdoptionPlan, g config.BucketGrant, op bucketOperator, repository string) error {
 	b := p.Binding
 	t := op.Targets[g.Project][g.Environment]
+	if err := checkApplicationRegion(g.Region, t.Region); err != nil {
+		return err
+	}
 	if err := t.validateAdopted(g.AccountID, g.ToolingAccountID); err != nil {
 		return err
 	}

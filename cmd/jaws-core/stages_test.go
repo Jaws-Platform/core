@@ -78,7 +78,7 @@ pipeline "ship" {
   project_inputs = []
   stages = [%s]
 }
-onboarding "api" {
+project "api" {
   repository = "https://git.example.org/api"
   pipelines = ["ship"]
   image_sources = ["registry"]
@@ -129,9 +129,9 @@ func TestPhysicalStageIsolation(t *testing.T) {
 	}
 	checkCLI(t, 0, f.local("preview"))
 	accounts := filepath.Join(f.root, "platform/registries/accounts.hcl")
-	enrollment := filepath.Join(f.root, "platform/registries/onboarding.hcl")
+	enrollment := filepath.Join(f.root, "platform/registries/projects.hcl")
 	write(t, accounts, read(t, accounts)+"\n"+`account "legacy" { aws_account_id = "222222222222" }`+"\n")
-	write(t, enrollment, read(t, enrollment)+"\n"+`onboarding "worker" {
+	write(t, enrollment, read(t, enrollment)+"\n"+`project "worker" {
   repository = "https://git.example.org/worker"
   environments = {prod = "legacy"}
 }
@@ -166,7 +166,7 @@ func TestRetireUnusedStageBinding(t *testing.T) {
 	state := f.engine.buckets[plan.Binding.PhysicalName]
 	state.versions["v1"] = "retained object"
 	ensures, preflights := f.engine.ensures, f.engine.preflights
-	reg := filepath.Join(f.root, "platform/registries/onboarding.hcl")
+	reg := filepath.Join(f.root, "platform/registries/projects.hcl")
 	replace(t, reg, `stage = "staging"`, `stage = "development"`)
 	denied := filepath.Join(t.TempDir(), "denied.json")
 	if _, err := f.call("preview", "results", denied); err == nil || !strings.Contains(err.Error(), "multiple stages") {

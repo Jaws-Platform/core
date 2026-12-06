@@ -8,7 +8,7 @@ type Resource struct {
 }
 
 type resourceGrant struct {
-	ResourceTypes      []string `json:"resource_types"`
+	Infrastructure     []string `json:"infrastructure"`
 	Environments       []string
 	MaxPerProject      int      `json:"max_per_project"`
 	AllowedNames       []string `json:"allowed_names"`
@@ -18,6 +18,7 @@ type resourceGrant struct {
 // BucketGrant is the platform decision for one declaration. The workload checks
 // capacity against the current ledger, including whether a reservation already exists.
 type BucketGrant struct {
+	Region                                      string
 	Project, Name, Kind, Offering, Environment  string
 	NamePrefix                                  string
 	AccountID, ToolingAccountID, PolicyRevision string
@@ -25,12 +26,12 @@ type BucketGrant struct {
 	ApprovalRequired                            bool
 }
 
-func (p *Platform) checkResourceGrants(project string, entry onboarding) error {
+func (p *Platform) checkResourceGrants(project string, entry projectBinding) error {
 	for kind, grant := range entry.Grants {
-		field := "onboarding." + project + ".resource_grants." + kind
-		for _, offering := range grant.ResourceTypes {
+		field := "project." + project + ".resource_grants." + kind
+		for _, offering := range grant.Infrastructure {
 			if p.Offerings[offering].Kind != kind {
-				return p.problem(field+".resource_types", "%q must be a registered %s offering", offering, kind)
+				return p.problem(field+".infrastructure", "%q must be a registered %s offering", offering, kind)
 			}
 		}
 		for _, env := range grant.Environments {
@@ -48,12 +49,12 @@ func (p *Platform) checkResourceGrants(project string, entry onboarding) error {
 }
 
 func (p *Platform) BucketApprovalRequired(project, environment string) bool {
-	grant := p.Onboarding[project].Grants["s3-bucket"]
+	grant := p.Projects[project].Grants["s3-bucket"]
 	return slices.Contains(grant.ApprovalRequiredIn, environment)
 }
 
 func (p *Platform) BucketLimit(project string) int {
-	return p.Onboarding[project].Grants["s3-bucket"].MaxPerProject
+	return p.Projects[project].Grants["s3-bucket"].MaxPerProject
 }
 
 func (p *Platform) ResolveBucket(proj *Project, name string) (BucketGrant, error) {
@@ -66,20 +67,21 @@ func (p *Platform) ResolveBucket(proj *Project, name string) (BucketGrant, error
 	if !ok {
 		return BucketGrant{}, proj.problem(field+".uses", "unknown platform offering %q", resource.Uses)
 	}
-	entry := p.Onboarding[proj.Name]
-	grantField := "onboarding." + proj.Name + ".resource_grants." + offering.Kind
+	entry := p.Projects[proj.Name]
+	grantField := "project." + proj.Name + ".resource_grants." + offering.Kind
 	grant, ok := entry.Grants[offering.Kind]
 	switch {
 	case !ok:
 		return BucketGrant{}, proj.problem(field+".uses", "missing grant %s", grantField)
-	case !slices.Contains(grant.ResourceTypes, resource.Uses):
-		return BucketGrant{}, proj.problem(field+".uses", "%s.resource_types does not grant %q", grantField, resource.Uses)
+	case !slices.Contains(grant.Infrastructure, resource.Uses):
+		return BucketGrant{}, proj.problem(field+".uses", "%s.infrastructure does not grant %q", grantField, resource.Uses)
 	case !slices.Contains(grant.Environments, resource.Environment):
 		return BucketGrant{}, proj.problem(field+".environment", "%s.environments does not grant %q", grantField, resource.Environment)
 	case grant.AllowedNames != nil && !slices.Contains(grant.AllowedNames, name):
 		return BucketGrant{}, proj.problem(field, "%s.allowed_names does not include %q", grantField, name)
 	}
 	return BucketGrant{
+		Region:  p.ProjectRegion(proj.Name),
 		Project: proj.Name, Name: name, Kind: offering.Kind, Offering: resource.Uses, Environment: resource.Environment,
 		AccountID: p.Accounts[entry.Environments[resource.Environment]].ID, ToolingAccountID: p.Accounts[p.Tooling].ID,
 		PolicyRevision: p.PolicyRevision, MaxPerProject: grant.MaxPerProject, NamePrefix: entry.NamePrefix,

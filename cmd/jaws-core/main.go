@@ -21,6 +21,15 @@ import (
 
 type targetOpener func(target, artifact, plan string, publish bool) (site.Target, error)
 
+// Only workload destinations inherit placement. State and tooling can live in
+// another region, and standalone projects retain their operator-selected region.
+func checkApplicationRegion(expected, actual string) error {
+	if expected != "" && actual != expected {
+		return fmt.Errorf("protected target region %q differs from application region %q", actual, expected)
+	}
+	return nil
+}
+
 type options struct {
 	platform, project, repository, deployment, artifact, target, inventory, plan, s3Binding string
 	resume                                                                                  bool
@@ -100,6 +109,12 @@ func validate(args []string, out, stderr io.Writer) error {
 		if len(summary) == 0 {
 			summary = []string{"no delegated operations"}
 		}
+		if entry := hub.Projects[name]; entry.Application != "" {
+			summary = append(summary, "application "+entry.Application, "application region "+hub.ProjectRegion(name))
+			for _, stage := range entry.Targets {
+				summary = append(summary, stage+" -> "+entry.Environments[stage])
+			}
+		}
 		fmt.Fprintf(out, "%s: %s\n", name, strings.Join(summary, ", "))
 	}
 	return nil
@@ -111,7 +126,7 @@ func siteOptions(command string, args []string, stderr io.Writer) (options, erro
 	f.SetOutput(stderr)
 	f.StringVar(&o.platform, "platform", "", "platform HCL file")
 	f.StringVar(&o.project, "project", "", "project HCL file")
-	f.StringVar(&o.repository, "repository", "", "full HTTPS repository URL from platform onboarding")
+	f.StringVar(&o.repository, "repository", "", "full HTTPS repository URL from the platform project block")
 	f.StringVar(&o.deployment, "deployment", "", "project deployment label")
 	f.StringVar(&o.deployment, "workflow", "", "alias for --deployment")
 	f.StringVar(&o.artifact, "artifact", "", "build artifact root")
@@ -173,7 +188,7 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 	defer build.Close()
 	req := site.Request{Binding: b, Deployment: o.deployment, Repository: o.repository}
 	if o.s3Binding != "" {
-		return runS3(command, o, req, build, out)
+		return runS3(command, o, req, build, hub, out)
 	}
 	var preview site.Preview
 	location := ""

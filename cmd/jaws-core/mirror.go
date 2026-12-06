@@ -69,6 +69,9 @@ func runMirror(ctx context.Context, args []string, out, stderr io.Writer) error 
 	if err != nil {
 		return err
 	}
+	if err := hub.CheckProjectTarget(proj.Name, dest.Owner, dest.Region); err != nil {
+		return err
+	}
 	files, err := gitblobs.Open(ctx, *source, *commit, logical.Paths)
 	if err != nil {
 		return err

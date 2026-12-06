@@ -34,6 +34,11 @@ func enrolledHosts(review config.ToolingReview, inventory hostInventory) ([]serv
 	for _, project := range review.Projects {
 		for _, deploy := range project.Deployments {
 			for _, stage := range deploy.Stages {
+				if host, ok := targets[stage.AccountID][deploy.Service]; ok {
+					if err := checkApplicationRegion(project.Region, host["region"]); err != nil {
+						return nil, fmt.Errorf("host binding %s/%s: %w", stage.AccountID, deploy.Service, err)
+					}
+				}
 				if expected[stage.AccountID] == nil {
 					expected[stage.AccountID] = make(map[string]bool)
 				}

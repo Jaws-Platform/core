@@ -114,8 +114,8 @@ func TestExampleReleaseToolingOperator(t *testing.T) {
 
 func TestPreparePrefixedWorkerNames(t *testing.T) {
 	f := ownerFixture(t)
-	enrollment := filepath.Join(f.root, "platform", "registries", "onboarding.hcl")
-	replace(t, enrollment, `onboarding "forecast" {`, "onboarding \"forecast\" {\n  name_prefix = \"science\"")
+	enrollment := filepath.Join(f.root, "platform", "registries", "projects.hcl")
+	replace(t, enrollment, `project "forecast" {`, "project \"forecast\" {\n  name_prefix = \"science\"")
 	dir := filepath.Join(t.TempDir(), "bundle")
 	settings := filepath.Join(t.TempDir(), "operator.json")
 	operator := read(t, "../../examples/release-tooling/operator.json")

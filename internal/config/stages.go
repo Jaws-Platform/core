@@ -8,23 +8,32 @@ import (
 )
 
 type stageBinding struct {
-	project string
-	stage   string
-	alias   string
+	kind, name string
+	stage      string
+	alias      string
 }
 
 // Account isolation covers every binding, including environments that have no
 // current service pipeline. Key by the resolved ID, even for duplicate aliases.
 func (p *Platform) stageAccountConflicts() error {
 	byID := make(map[string][]stageBinding)
-	for _, project := range slices.Sorted(maps.Keys(p.Onboarding)) {
-		envs := p.Onboarding[project].Environments
+	collect := func(kind, name string, envs map[string]string) {
 		for _, stage := range slices.Sorted(maps.Keys(envs)) {
 			alias := envs[stage]
 			if account, ok := p.Accounts[alias]; ok {
-				byID[account.ID] = append(byID[account.ID], stageBinding{project, stage, alias})
+				byID[account.ID] = append(byID[account.ID], stageBinding{kind, name, stage, alias})
 			}
 		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Applications)) {
+		collect("application", name, p.Applications[name].Environments)
+	}
+	kind := "project"
+	if p.legacyOperations() {
+		kind = "onboarding"
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Projects)) {
+		collect(kind, name, p.Projects[name].Environments)
 	}
 
 	var findings []error
@@ -35,8 +44,12 @@ func (p *Platform) stageAccountConflicts() error {
 		}
 		findings = append(findings, fmt.Errorf("AWS account %s is bound to multiple stages", id))
 		for _, b := range bindings {
-			field := fmt.Sprintf("onboarding.%s.environments.%s", b.project, b.stage)
-			findings = append(findings, p.problem(field, "project %q, stage %q, account alias %q", b.project, b.stage, b.alias))
+			field := fmt.Sprintf("%s.%s.environments.%s", b.kind, b.name, b.stage)
+			label := b.kind
+			if label == "onboarding" {
+				label = "project"
+			}
+			findings = append(findings, p.problem(field, "%s %q, stage %q, account alias %q", label, b.name, b.stage, b.alias))
 		}
 	}
 	return errors.Join(findings...)
