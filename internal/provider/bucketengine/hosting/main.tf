@@ -21,6 +21,14 @@ variable "session" { type = string }
 variable "name" { type = string }
 variable "binding" { type = string }
 variable "publisher_role" { type = string }
+variable "standalone_role" {
+  type    = string
+  default = ""
+}
+variable "standalone_prefix" {
+  type    = string
+  default = ""
+}
 variable "recovery_role" { type = string }
 variable "prefix" { type = string }
 variable "hostname" { type = string }
@@ -58,14 +66,17 @@ provider "aws" {
 }
 
 locals {
-  origin_id     = "s3-${var.name}"
-  object_arn    = "${aws_s3_bucket.origin.arn}/${var.prefix}*"
-  own_arn       = "arn:aws:s3:::${var.ownership_bucket}"
-  own_key_arn   = "${local.own_arn}/${var.ownership_key}"
-  list_actions  = ["s3:ListBucket"]
-  read_actions  = ["s3:GetObject", "s3:GetObjectVersion"]
-  publish_ops   = concat(local.read_actions, ["s3:PutObject", "s3:DeleteObject", "s3:GetObjectTagging", "s3:GetObjectVersionTagging", "s3:PutObjectTagging"])
-  bucket_checks = ["s3:GetBucketVersioning", "s3:GetBucketOwnershipControls", "s3:GetBucketObjectLockConfiguration"]
+  origin_id          = "s3-${var.name}"
+  object_arn         = "${aws_s3_bucket.origin.arn}/${var.prefix}*"
+  own_arn            = "arn:aws:s3:::${var.ownership_bucket}"
+  own_key_arn        = "${local.own_arn}/${var.ownership_key}"
+  list_actions       = ["s3:ListBucket"]
+  read_actions       = ["s3:GetObject", "s3:GetObjectVersion"]
+  publish_ops        = concat(local.read_actions, ["s3:PutObject", "s3:DeleteObject", "s3:GetObjectTagging", "s3:GetObjectVersionTagging", "s3:PutObjectTagging"])
+  bucket_checks      = ["s3:GetBucketVersioning", "s3:GetBucketOwnershipControls", "s3:GetBucketObjectLockConfiguration"]
+  private_roles      = concat([var.provision_role, var.recovery_role, var.publisher_role], var.standalone_role == "" ? [] : [var.standalone_role])
+  standalone_actions = ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"]
+
 }
 
 data "aws_route53_zone" "site" {
@@ -189,6 +200,14 @@ resource "aws_cloudfront_distribution" "site" {
     minimum_protocol_version = "TLSv1.2_2021"
   }
 
+  # Establish private versioned storage before creating an edge route.
+  depends_on = [
+    aws_s3_bucket_ownership_controls.origin,
+    aws_s3_bucket_public_access_block.origin,
+    aws_s3_bucket_versioning.origin,
+    aws_s3_bucket_server_side_encryption_configuration.origin,
+  ]
+
   lifecycle { prevent_destroy = true }
 }
 
@@ -220,7 +239,7 @@ resource "aws_s3_bucket_policy" "origin" {
         Action    = "s3:*"
         Resource  = [aws_s3_bucket.origin.arn, "${aws_s3_bucket.origin.arn}/*"]
         Condition = {
-          ArnNotEquals    = { "aws:PrincipalArn" = [var.provision_role, var.recovery_role, var.publisher_role] }
+          ArnNotEquals    = { "aws:PrincipalArn" = local.private_roles }
           StringNotEquals = { "aws:PrincipalServiceName" = "cloudfront.amazonaws.com" }
         }
       },
@@ -269,7 +288,71 @@ resource "aws_s3_bucket_policy" "origin" {
         Action    = "s3:DeleteObject"
         Resource  = local.own_key_arn
       },
-    ] : [])
+      ] : [], [for statement in [
+        {
+          Sid       = "StandaloneObjects"
+          Effect    = "Allow"
+          Principal = { AWS = var.standalone_role }
+          Action    = local.standalone_actions
+          Resource  = "${aws_s3_bucket.origin.arn}/${var.standalone_prefix}*"
+        },
+        {
+          Sid       = "StandaloneList"
+          Effect    = "Allow"
+          Principal = { AWS = var.standalone_role }
+          Action    = local.list_actions
+          Resource  = aws_s3_bucket.origin.arn
+          Condition = { StringLike = { "s3:prefix" = "${var.standalone_prefix}*" } }
+        },
+        {
+          Sid       = "RestrictStandaloneActions"
+          Effect    = "Deny"
+          Principal = { AWS = var.standalone_role }
+          NotAction = concat(local.standalone_actions, local.list_actions)
+          Resource  = [aws_s3_bucket.origin.arn, "${aws_s3_bucket.origin.arn}/*"]
+        },
+        {
+          Sid         = "RestrictStandaloneObjects"
+          Effect      = "Deny"
+          Principal   = { AWS = var.standalone_role }
+          Action      = local.standalone_actions
+          NotResource = "${aws_s3_bucket.origin.arn}/${var.standalone_prefix}*"
+        },
+        {
+          Sid       = "RestrictStandaloneList"
+          Effect    = "Deny"
+          Principal = { AWS = var.standalone_role }
+          Action    = local.list_actions
+          Resource  = aws_s3_bucket.origin.arn
+          Condition = { StringNotLike = { "s3:prefix" = "${var.standalone_prefix}*" } }
+        },
+        {
+          Sid       = "ReservePublicContentForPublisher"
+          Effect    = "Deny"
+          Principal = { AWS = var.standalone_role }
+          Action    = "s3:PutObject"
+          Resource  = local.object_arn
+        },
+        {
+          Sid       = "PreserveDefaultEncryption"
+          Effect    = "Deny"
+          Principal = "*"
+          Action    = "s3:PutObject"
+          Resource  = "${aws_s3_bucket.origin.arn}/*"
+          Condition = {
+            Null            = { "s3:x-amz-server-side-encryption" = "false" }
+            StringNotEquals = { "s3:x-amz-server-side-encryption" = "AES256" }
+          }
+        },
+        {
+          Sid       = "DenyCustomerKeys"
+          Effect    = "Deny"
+          Principal = "*"
+          Action    = "s3:PutObject"
+          Resource  = "${aws_s3_bucket.origin.arn}/*"
+          Condition = { Null = { "s3:x-amz-server-side-encryption-customer-algorithm" = "false" } }
+        },
+    ] : statement if var.standalone_role != ""])
   })
   depends_on = [
     aws_s3_bucket_ownership_controls.origin,

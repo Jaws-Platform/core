@@ -114,9 +114,7 @@ func runHosting(ctx context.Context, args []string, out, stderr io.Writer, open 
 	case "apply", "adopt":
 		f.StringVar(&o.output, "binding-out", "", "new protected S3 publisher binding path")
 		f.StringVar(&o.approval, "signature", "", "approval signature when either grant requires review")
-		if command == "adopt" {
-			f.StringVar(&o.owner, "owner-signature", "", "required owner handoff signature")
-		}
+		f.StringVar(&o.owner, "owner-signature", "", "owner signature for an adoption or ready-origin attachment")
 	default:
 		return fmt.Errorf("unknown hosting command %q", command)
 	}
@@ -222,6 +220,9 @@ func previewHosting(ctx context.Context, ledger hosting.Ledger, engine hosting.E
 	}
 	if existing == nil {
 		for i, b := range []bucket.Binding{p.Pair.Site, p.Pair.Origin} {
+			if i == 1 && p.Pair.Site.ReusedOrigin {
+				continue
+			}
 			limit := []int{p.SiteLimit, p.OriginLimit}[i]
 			count, err := ledger.Usage(ctx, b.Project, b.Kind)
 			if err != nil {
@@ -251,16 +252,20 @@ func hostingPlan(ctx context.Context, hub *config.Platform, proj *config.Project
 	if err != nil {
 		return p, nil, err
 	}
-	origin, err := ledger.Lookup(ctx, proj.Name, bucket.Kind, o.resource)
-	if err != nil {
-		return p, nil, err
-	}
-	if existing == nil && origin != nil || existing != nil && (origin == nil || existing.Binding.ID != origin.Binding.HostingOwner) {
-		return p, nil, errors.New("origin already belongs to another request or paired state requires reconciliation")
-	}
 	if _, declared := proj.Resource[o.resource]; !declared {
 		if adopt || existing == nil {
 			return p, nil, errors.New("select a declared site or a recorded binding for retention")
+		}
+		originName := existing.Binding.OriginName
+		if originName == "" {
+			originName = o.resource
+		}
+		origin, err := ledger.Lookup(ctx, proj.Name, bucket.Kind, originName)
+		if err != nil {
+			return p, nil, err
+		}
+		if origin == nil || origin.Binding.HostingOwner != existing.Binding.ID {
+			return p, nil, errors.New("paired state requires owner reconciliation")
 		}
 		p.Action, p.Pair = "retain", hosting.Pair{Site: existing.Binding, Origin: origin.Binding}
 		p.NeedsApproval = hub.HostingApprovalRequired(proj.Name, existing.Binding.Environment)
@@ -269,6 +274,14 @@ func hostingPlan(ctx context.Context, hub *config.Platform, proj *config.Project
 	g, err := hub.ResolveHosting(proj, o.resource)
 	if err != nil {
 		return p, nil, err
+	}
+	origin, err := ledger.Lookup(ctx, proj.Name, bucket.Kind, g.Origin.Name)
+	if err != nil {
+		return p, nil, err
+	}
+	if existing != nil && (origin == nil || existing.Binding.ID != origin.Binding.HostingOwner) ||
+		existing == nil && origin != nil && (!g.ExplicitOrigin || origin.Status != bucket.Ready || origin.Binding.HostingOwner != "") {
+		return p, nil, errors.New("origin already belongs to another request or paired state requires reconciliation")
 	}
 	t, ok := op.HostingTargets[proj.Name][g.Hosting.Environment]
 	if !ok {
@@ -311,6 +324,9 @@ func hostingPlan(ctx context.Context, hub *config.Platform, proj *config.Project
 	if g.Origin.NamePrefix != "" {
 		b.PhysicalName = g.Origin.NamePrefix + "-" + b.PhysicalName
 	}
+	if g.ExplicitOrigin && (t.Adoption != nil || adopt) {
+		return p, nil, errors.New("existing-site adoption uses its established origin; a declared origin is for composition")
+	}
 	if t.Adoption != nil {
 		if adopt {
 			p.Action = "adopt"
@@ -333,16 +349,11 @@ func hostingPlan(ctx context.Context, hub *config.Platform, proj *config.Project
 	} else if b.ID == "" {
 		b.ID = reviewed.Pair.Site.ID
 		if b.ID == "" {
-			var nonce [16]byte
-			rand.Read(nonce[:])
-			b.ID = hex.EncodeToString(nonce[:])
+			b.ID = hostingNonce()
 		}
 	}
 	if existing == nil && t.Adoption == nil && g.Origin.NamePrefix == "" {
 		b.PhysicalName = "jaws-site-" + b.Account + "-" + b.ID
-	}
-	if !noncePattern.MatchString(b.ID) || bucket.ValidateName(b.PhysicalName) != nil || b.PhysicalName == b.StateBucket {
-		return p, nil, errors.New("hosting requires a valid binding ID and dedicated origin bucket name")
 	}
 	if b.StateKey == "" {
 		b.StateKey = "jaws/public-static-site/" + b.PhysicalName + "/" + b.ID + ".tfstate"
@@ -351,11 +362,83 @@ func hostingPlan(ctx context.Context, hub *config.Platform, proj *config.Project
 	p.Pair = hosting.Pair{Site: b, Origin: b}
 	p.Pair.Origin.Kind, p.Pair.Origin.Offering = bucket.Kind, g.Origin.Offering
 	p.Pair.Site.Kind, p.Pair.Site.Offering = hosting.Kind, g.Hosting.Offering
+	if g.ExplicitOrigin {
+		if err := configureExplicitHostingOrigin(&p, g, op, origin, existing, reviewed); err != nil {
+			return p, nil, err
+		}
+	}
+	if !noncePattern.MatchString(p.Pair.Site.ID) || !noncePattern.MatchString(p.Pair.Origin.ID) ||
+		bucket.ValidateName(p.Pair.Origin.PhysicalName) != nil || p.Pair.Origin.PhysicalName == p.Pair.Origin.StateBucket {
+		return p, nil, errors.New("hosting requires valid binding IDs and a dedicated origin bucket name")
+	}
 	p.Pair.Site.AdoptedConfig = p.Spec.Digest() // immutable hosting configuration, including adoption evidence
 	if existing != nil && (existing.Binding != p.Pair.Site || origin.Binding != p.Pair.Origin || existing.Status == bucket.Retained) {
 		return p, nil, errors.New("logical site has an existing or retained binding with different authority; reconcile the recorded ownership")
 	}
 	return p, existing, nil
+}
+
+func hostingNonce() string {
+	var nonce [16]byte
+	rand.Read(nonce[:])
+	return hex.EncodeToString(nonce[:])
+}
+
+func configureExplicitHostingOrigin(p *hosting.Plan, g config.HostingGrant, op bucketOperator, origin, existing *bucket.Record, reviewed hosting.Plan) error {
+	site := &p.Pair.Site
+	target, ok := op.Targets[site.Project][site.Environment]
+	if !ok {
+		return errors.New("the declared origin requires its protected standalone bucket target")
+	}
+	if err := target.validate(site.Account, p.ToolingAccount); err != nil {
+		return err
+	}
+	if target.Region != site.Region || target.ProvisionRole != site.ProvisionRole || target.RecoveryRole != site.RecoveryRole ||
+		target.DataRole == site.DataRole || target.ReaderRole != "" || target.NewBucketModule != "" {
+		return errors.New("origin and hosting require the same managed account, region, provisioning and recovery roles, distinct data roles, and an embedded-root bucket")
+	}
+	if site.Prefix == target.Prefix || !strings.HasPrefix(site.Prefix, target.Prefix) || strings.HasPrefix(target.Prefix, "jaws-state/") {
+		return errors.New("the dedicated publish prefix must be a subdirectory of the standalone data prefix outside publishing history")
+	}
+	originBinding := bucket.Binding{
+		Project: site.Project, Name: g.Origin.Name, Kind: bucket.Kind, Offering: g.Origin.Offering,
+		Environment: site.Environment, Account: site.Account, Region: site.Region, ProvisionRole: site.ProvisionRole,
+		RecoveryRole: site.RecoveryRole, DataRole: target.DataRole, Prefix: target.Prefix, PhysicalName: g.Origin.Name,
+		StateBucket: site.StateBucket, StateRegion: site.StateRegion, StateKMSKey: site.StateKMSKey,
+	}
+	if g.Origin.NamePrefix != "" {
+		originBinding.PhysicalName = g.Origin.NamePrefix + "-" + originBinding.PhysicalName
+	}
+	if origin != nil {
+		stored := origin.Binding
+		originBinding.ID, originBinding.PhysicalName = stored.ID, stored.PhysicalName
+		originBinding.StateKey, originBinding.StateBucket = stored.StateKey, stored.StateBucket
+		originBinding.StateKMSKey, originBinding.StateRegion = stored.StateKMSKey, stored.StateRegion
+		originBinding.HostingOwner = stored.HostingOwner
+		if stored != originBinding || op.QualifiedModules[stored.ID] != "" || stored.StateBucket == "" ||
+			stored.StateKey != "jaws/private-bucket/"+stored.PhysicalName+"/"+stored.ID+".tfstate" {
+			return errors.New("recorded origin is incompatible with the dedicated hosting attachment or came from another module")
+		}
+		site.ReusedOrigin = existing == nil || existing.Binding.ReusedOrigin
+		if site.ReusedOrigin && (existing == nil || existing.Status != bucket.Ready || reviewed.Action == "attach") {
+			p.Action = "attach"
+		}
+	} else {
+		originBinding.ID = reviewed.Pair.Origin.ID
+		if originBinding.ID == "" {
+			originBinding.ID = hostingNonce()
+		}
+		if g.Origin.NamePrefix == "" {
+			originBinding.PhysicalName = "jaws-site-" + originBinding.Account + "-" + originBinding.ID
+		}
+		originBinding.StateKey = originBinding.BackendKey()
+	}
+	originBinding.HostingOwner = site.ID
+	site.OriginName, site.PhysicalName = originBinding.Name, originBinding.PhysicalName
+	site.StateKey, site.StateBucket = originBinding.StateKey, originBinding.StateBucket
+	site.StateKMSKey, site.StateRegion = originBinding.StateKMSKey, originBinding.StateRegion
+	p.Pair.Origin = originBinding
+	return nil
 }
 
 var (

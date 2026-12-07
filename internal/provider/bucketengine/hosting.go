@@ -27,11 +27,14 @@ import (
 //go:embed hosting/main.tf
 var hostingRoot []byte
 
+//go:embed hosting/attachment.tf
+var hostingAttachment []byte
+
 //go:embed hosting/directories.js
 var hostingFunction []byte
 
 func HostingDigest() string {
-	return fmt.Sprintf("%x", sha256.Sum256(bytes.Join([][]byte{hostingRoot, hostingFunction, providerLock}, []byte{0})))
+	return fmt.Sprintf("%x", sha256.Sum256(bytes.Join([][]byte{hostingRoot, hostingAttachment, hostingFunction, providerLock}, []byte{0})))
 }
 
 type HostingEngine struct{ base *Engine }
@@ -69,7 +72,7 @@ func (e *HostingEngine) Probe(ctx context.Context, p hosting.Plan, reserved bool
 		return err
 	}
 	i := hostingIntent(p)
-	if !reserved && p.Spec.Previous.Distribution == "" {
+	if !reserved && !p.Pair.Site.ReusedOrigin && p.Spec.Previous.Distribution == "" {
 		if err := CheckCreateRegion(i.Region); err != nil {
 			return err
 		}
@@ -81,7 +84,22 @@ func (e *HostingEngine) Probe(ctx context.Context, p hosting.Plan, reserved bool
 			return errors.New("site origin name already exists; use a different owner naming prefix or review exact adoption")
 		}
 	}
-	return engine.Preflight(ctx, i)
+	if err := engine.Preflight(ctx, i); err != nil {
+		return err
+	}
+	if !reserved && p.Pair.Site.ReusedOrigin {
+		c, err := engine.connect(ctx, i)
+		if err != nil {
+			return err
+		}
+		if err := prove(ctx, c, i, true); err != nil {
+			return err
+		}
+		if err := ready(ctx, c.bucket, i); err != nil {
+			return fmt.Errorf("standalone origin does not have its managed baseline: %w", err)
+		}
+	}
+	return nil
 }
 
 const (
@@ -99,7 +117,16 @@ var siteAddresses = []string{
 	"aws_s3_bucket_versioning.origin", `aws_route53_record.site["A"]`, `aws_route53_record.site["AAAA"]`,
 }
 
-func inspectHostingState(raw []byte, p hosting.Plan) (map[string]string, error) {
+type hostingState struct {
+	Addresses map[string]string
+	Moving    bool
+}
+
+func standaloneAddress(address string) string {
+	return strings.Replace(address, ".origin", ".private", 1)
+}
+
+func inspectHostingState(raw []byte, p hosting.Plan) (hostingState, error) {
 	var doc struct {
 		Format string `json:"format_version"`
 		Values struct {
@@ -117,21 +144,29 @@ func inspectHostingState(raw []byte, p hosting.Plan) (map[string]string, error) 
 		}
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, err
+		return hostingState{}, err
 	}
 	if !strings.HasPrefix(doc.Format, "1.") || len(doc.Values.Root.Children) != 0 {
-		return nil, errors.New("unrecognized or shared hosting state")
+		return hostingState{}, errors.New("unrecognized or shared hosting state")
 	}
 	found := map[string]string{}
+	oldCount := 0
 	o := p.Pair.Origin
 	for _, r := range doc.Values.Root.Resources {
 		if r.Mode == "data" && r.Address == "data.aws_route53_zone.site" {
 			continue
 		}
+		if slices.Contains(addresses, r.Address) {
+			if !p.Pair.Site.ReusedOrigin {
+				return hostingState{}, errors.New("standalone bucket state requires an approved attachment")
+			}
+			oldCount++
+			r.Address = strings.Replace(r.Address, ".private", ".origin", 1)
+		}
 		v := r.Values
 		if r.Mode != "managed" || found[r.Address] != "" || v.ID == "" ||
 			(r.Address != publisherAddr && !slices.Contains(siteAddresses, r.Address)) {
-			return nil, fmt.Errorf("unexpected resource in protected hosting state: %s", r.Address)
+			return hostingState{}, fmt.Errorf("unexpected resource in protected hosting state: %s", r.Address)
 		}
 		switch {
 		case strings.HasPrefix(r.Address, "aws_s3_"):
@@ -139,33 +174,40 @@ func inspectHostingState(raw []byte, p hosting.Plan) (map[string]string, error) 
 				r.Address == originAddr && (v.ID != o.PhysicalName ||
 					p.Spec.Previous.Distribution == "" && v.Tags["JAWSBinding"] != o.ID ||
 					p.Spec.Previous.Distribution != "" && v.Tags["JAWSBinding"] != "") {
-				return nil, fmt.Errorf("state origin %s disagrees with protected binding", r.Address)
+				return hostingState{}, fmt.Errorf("state origin %s disagrees with protected binding", r.Address)
 			}
 		case strings.HasPrefix(r.Address, "aws_route53_record."):
 			if v.ZoneID != p.Spec.ZoneID || strings.TrimSuffix(v.Name, ".") != p.Spec.Hostname ||
 				r.Address != fmt.Sprintf("aws_route53_record.site[%q]", v.Type) {
-				return nil, errors.New("state DNS alias disagrees with protected binding")
+				return hostingState{}, errors.New("state DNS alias disagrees with protected binding")
 			}
 		case r.Address == distAddr:
 			if p.Spec.Previous.Distribution != "" && v.ID != p.Spec.Previous.Distribution ||
-				p.Spec.Previous.Distribution == "" && v.Tags["JAWSBinding"] != o.ID {
-				return nil, errors.New("state distribution disagrees with protected binding")
+				p.Spec.Previous.Distribution == "" && v.Tags["JAWSBinding"] != p.Pair.Site.ID {
+				return hostingState{}, errors.New("state distribution disagrees with protected binding")
 			}
 		case r.Address == oacAddr:
 			if p.Spec.Previous.Distribution != "" && v.ID != p.Spec.Import.OACID || v.Name != hostingOAC(p) {
-				return nil, errors.New("state origin access control disagrees with protected binding")
+				return hostingState{}, errors.New("state origin access control disagrees with protected binding")
 			}
 		case r.Address == functionAddr:
 			if v.Name != hostingFunctionName(p) {
-				return nil, errors.New("state viewer function disagrees with protected binding")
+				return hostingState{}, errors.New("state viewer function disagrees with protected binding")
 			}
 		}
 		found[r.Address] = v.ID
 	}
-	return found, nil
+	if oldCount != 0 && (oldCount != len(addresses) || len(found) != oldCount) {
+		return hostingState{}, errors.New("attachment requires the complete exclusive standalone bucket state")
+	}
+	return hostingState{Addresses: found, Moving: oldCount != 0}, nil
 }
 
-func checkHostingPlan(raw []byte, tracked map[string]string, publish, zero bool) (bool, error) {
+type hostingPlanMode struct {
+	Publish, Zero, MoveOrigin, ReplaceOriginPolicy bool
+}
+
+func checkHostingPlan(raw []byte, tracked map[string]string, mode hostingPlanMode) (bool, error) {
 	var plan struct {
 		Format  string `json:"format_version"`
 		Errored bool
@@ -182,11 +224,11 @@ func checkHostingPlan(raw []byte, tracked map[string]string, publish, zero bool)
 	if err := json.Unmarshal(raw, &plan); err != nil {
 		return false, err
 	}
-	if plan.Errored || !strings.HasPrefix(plan.Format, "1.") || len(plan.Drift) != 0 {
+	if plan.Errored || !strings.HasPrefix(plan.Format, "1.") || len(plan.Drift) != 0 || mode.Zero && mode.MoveOrigin {
 		return false, errors.New("hosting plan has drift or cannot be verified")
 	}
 	expected := slices.Clone(siteAddresses)
-	if publish {
+	if mode.Publish {
 		expected = append(expected, publisherAddr)
 	}
 	seen := map[string]bool{}
@@ -196,13 +238,21 @@ func checkHostingPlan(raw []byte, tracked map[string]string, publish, zero bool)
 			continue
 		}
 		a := r.Change.Actions
-		if r.Mode != "managed" || !slices.Contains(expected, r.Address) || seen[r.Address] || r.Previous != "" ||
+		previous := ""
+		if mode.MoveOrigin && strings.HasPrefix(r.Address, "aws_s3_") && tracked[r.Address] != "" {
+			previous = standaloneAddress(r.Address)
+		}
+		if r.Mode != "managed" || !slices.Contains(expected, r.Address) || seen[r.Address] || r.Previous != previous ||
 			len(r.Change.Importing) != 0 && string(r.Change.Importing) != "null" || len(a) != 1 {
 			return false, fmt.Errorf("unexpected hosting plan operation at %s", r.Address)
 		}
 		switch {
 		case a[0] == "no-op" && tracked[r.Address] != "":
-		case a[0] == "create" && tracked[r.Address] == "" && !zero:
+			writes = writes || previous != ""
+		case a[0] == "update" && r.Address == "aws_s3_bucket_policy.origin" &&
+			tracked[r.Address] != "" && mode.ReplaceOriginPolicy && !mode.Zero:
+			writes = true
+		case a[0] == "create" && tracked[r.Address] == "" && !mode.Zero:
 			writes = true
 		default:
 			return false, fmt.Errorf("hosting plan must preserve tracked and live resources (%s, %v)", r.Address, a)
@@ -237,7 +287,7 @@ func hostingInputs(p hosting.Plan, publish bool) (map[string]any, error) {
 	}
 	dest := hostingDestination(p, "")
 	bucketTags := map[string]string{"JAWSBinding": b.ID}
-	distributionTags := map[string]string{"JAWSBinding": b.ID}
+	distributionTags := map[string]string{"JAWSBinding": p.Pair.Site.ID}
 	if s.Previous.Distribution != "" {
 		bucketTags, distributionTags = nil, nil
 		if err := json.Unmarshal([]byte(s.Import.BucketTags), &bucketTags); err != nil {
@@ -247,15 +297,19 @@ func hostingInputs(p hosting.Plan, publish bool) (map[string]any, error) {
 			return nil, err
 		}
 	}
-	return map[string]any{
+	inputs := map[string]any{
 		"account": b.Account, "region": b.Region, "provision_role": b.ProvisionRole, "dns_role": s.DNSRole,
 		"dns_account": dns.AccountID, "session": "jaws-" + b.ID, "name": b.PhysicalName, "binding": b.ID,
-		"publisher_role": b.DataRole, "recovery_role": b.RecoveryRole, "prefix": b.Prefix, "hostname": s.Hostname,
+		"publisher_role": p.Pair.Site.DataRole, "recovery_role": b.RecoveryRole, "prefix": p.Pair.Site.Prefix, "hostname": s.Hostname,
 		"zone_id": s.ZoneID, "certificate": s.Certificate, "error_page": s.ErrorPage, "bucket_tags": bucketTags,
 		"distribution_tags": distributionTags, "oac_name": hostingOAC(p), "function_name": hostingFunctionName(p),
 		"ownership_bucket": dest.Ownership.Bucket, "ownership_key": dest.Ownership.Key,
 		"publish_ready": publish, "adopting": s.Previous.Distribution != "",
-	}, nil
+	}
+	if p.Pair.Site.OriginName != "" {
+		inputs["standalone_role"], inputs["standalone_prefix"] = b.DataRole, b.Prefix
+	}
+	return inputs, nil
 }
 
 func hostingDestination(p hosting.Plan, distribution string) hosting.PublishBinding {
@@ -266,9 +320,9 @@ func hostingDestination(p hosting.Plan, distribution string) hosting.PublishBind
 	}
 	b := p.Pair.Origin
 	return hosting.PublishBinding{
-		Site: p.Spec.Site, URL: p.Spec.URL, Bucket: b.PhysicalName, Prefix: b.Prefix, Region: b.Region,
+		Site: p.Spec.Site, URL: p.Spec.URL, Bucket: b.PhysicalName, Prefix: p.Pair.Site.Prefix, Region: b.Region,
 		Owner: b.Account, Distribution: distribution, Managed: p.Pair.Site.ID,
-		Ownership: hosting.Ownership{Bucket: b.PhysicalName, Key: "jaws-state/" + b.ID + "/ownership.json", Owner: b.Account, Region: b.Region},
+		Ownership: hosting.Ownership{Bucket: b.PhysicalName, Key: "jaws-state/" + p.Pair.Site.ID + "/ownership.json", Owner: b.Account, Region: b.Region},
 	}
 }
 
@@ -294,6 +348,11 @@ func (e *HostingEngine) workspace(ctx context.Context, p hosting.Plan, engine *E
 			return r, err
 		}
 	}
+	if p.Pair.Site.ReusedOrigin {
+		if err := os.WriteFile(filepath.Join(dir, "attachment.tf"), hostingAttachment, 0600); err != nil {
+			return r, err
+		}
+	}
 	if err := writeHostingInputs(dir, p, false); err != nil {
 		return r, err
 	}
@@ -312,8 +371,8 @@ func (e *HostingEngine) workspace(ctx context.Context, p hosting.Plan, engine *E
 	return r, err
 }
 
-func planHosting(ctx context.Context, r run, p hosting.Plan, tracked map[string]string, publish, zero bool) (bool, error) {
-	if err := writeHostingInputs(r.dir, p, publish); err != nil {
+func planHosting(ctx context.Context, r run, p hosting.Plan, tracked hostingState, mode hostingPlanMode) (bool, error) {
+	if err := writeHostingInputs(r.dir, p, mode.Publish); err != nil {
 		return false, err
 	}
 	if _, err := r.tofu(ctx, "plan", "-out=hosting.tfplan", "-input=false", "-no-color", "-lock-timeout=60s"); err != nil {
@@ -323,13 +382,13 @@ func planHosting(ctx context.Context, r run, p hosting.Plan, tracked map[string]
 	if err != nil {
 		return false, err
 	}
-	return checkHostingPlan(raw, tracked, publish, zero)
+	return checkHostingPlan(raw, tracked.Addresses, mode)
 }
 
-func readHostingState(ctx context.Context, r run, p hosting.Plan) (map[string]string, error) {
+func readHostingState(ctx context.Context, r run, p hosting.Plan) (hostingState, error) {
 	raw, err := r.tofu(ctx, "show", "-json")
 	if err != nil {
-		return nil, err
+		return hostingState{}, err
 	}
 	return inspectHostingState(raw, p)
 }
@@ -375,7 +434,7 @@ func verifyHosting(ctx context.Context, p hosting.Plan, c clients, state map[str
 
 // Ensure applies saved, inspected plans to one protected backend. Adoption
 // and ready-site verification demand a fully tracked zero-change plan.
-func (e *HostingEngine) Ensure(ctx context.Context, p hosting.Plan, ready bool) (hosting.PublishBinding, error) {
+func (e *HostingEngine) Ensure(ctx context.Context, p hosting.Plan, previouslyReady bool) (hosting.PublishBinding, error) {
 	var empty hosting.PublishBinding
 	engine, err := e.backend(p)
 	if err != nil {
@@ -405,15 +464,15 @@ func (e *HostingEngine) Ensure(ctx context.Context, p hosting.Plan, ready bool) 
 		return empty, err
 	}
 	adoption := p.Spec.Previous.Distribution != ""
-	publish := tracked[publisherAddr] != ""
-	if (adoption || ready) && (!publish || len(tracked) != len(siteAddresses)+1) {
+	publish := tracked.Addresses[publisherAddr] != ""
+	if (adoption || previouslyReady) && (!publish || len(tracked.Addresses) != len(siteAddresses)+1 || tracked.Moving) {
 		return empty, errors.New("hosting handoff requires complete exclusive state including the scoped publisher policy")
 	}
 	present, err := exists(ctx, c.bucket, i.PhysicalName, i.Account, i.Region)
 	if err != nil {
 		return empty, err
 	}
-	if present != (tracked[originAddr] != "") {
+	if present != (tracked.Addresses[originAddr] != "") {
 		return empty, errors.New("origin presence disagrees with protected state; hold for owner reconciliation")
 	}
 	if present && !adoption {
@@ -421,7 +480,15 @@ func (e *HostingEngine) Ensure(ctx context.Context, p hosting.Plan, ready bool) 
 			return empty, err
 		}
 	}
-	writes, err := planHosting(ctx, r, p, tracked, publish, adoption || ready || publish)
+	mode := hostingPlanMode{Publish: publish, Zero: adoption || previouslyReady || publish, MoveOrigin: tracked.Moving}
+	if p.Pair.Site.ReusedOrigin && !mode.Zero {
+		baselineErr := ready(ctx, c.bucket, i)
+		if tracked.Moving && baselineErr != nil {
+			return empty, fmt.Errorf("verify standalone origin before state handoff: %w", baselineErr)
+		}
+		mode.ReplaceOriginPolicy = baselineErr == nil
+	}
+	writes, err := planHosting(ctx, r, p, tracked, mode)
 	if err != nil {
 		return empty, err
 	}
@@ -433,16 +500,16 @@ func (e *HostingEngine) Ensure(ctx context.Context, p hosting.Plan, ready bool) 
 		if err != nil {
 			return empty, err
 		}
-		if _, err := planHosting(ctx, r, p, tracked, false, true); err != nil {
+		if _, err := planHosting(ctx, r, p, tracked, hostingPlanMode{Zero: true}); err != nil {
 			return empty, err
 		}
 	}
-	dest, err := verifyHosting(ctx, p, c, tracked)
+	dest, err := verifyHosting(ctx, p, c, tracked.Addresses)
 	if err != nil {
 		return empty, err
 	}
 	if !publish {
-		writes, err := planHosting(ctx, r, p, tracked, true, false)
+		writes, err := planHosting(ctx, r, p, tracked, hostingPlanMode{Publish: true})
 		if err != nil {
 			return empty, err
 		}
@@ -456,7 +523,7 @@ func (e *HostingEngine) Ensure(ctx context.Context, p hosting.Plan, ready bool) 
 		if err != nil {
 			return empty, err
 		}
-		if _, err := planHosting(ctx, r, p, tracked, true, true); err != nil {
+		if _, err := planHosting(ctx, r, p, tracked, hostingPlanMode{Publish: true, Zero: true}); err != nil {
 			return empty, err
 		}
 	}

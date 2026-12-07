@@ -2,10 +2,10 @@
 
 An enrolled project requests a site and its dedicated S3 origin with one resource. The
 existing `publish` deployment still takes the built directory. Provisioning can finish
-with an empty origin. Use the complete owner and project example in Contract v0.12.0.
+with an empty origin. Use the complete owner and project example in Contract v0.13.0.
 
 ```hcl
-contract_version = "0.12.0"
+contract_version = "0.13.0"
 project          = "docs"
 
 resource "web" {
@@ -20,13 +20,14 @@ deployment "publish" {
 
 ## Upgrade and enroll
 
-1. Select a Core release that pins the public Contract v0.12.0 module. Core accepts matching
-   v0.11.0 platform and project files during the transition.
+1. Select a Core release that pins Contract v0.13.0. Core accepts matching v0.11.0 and
+   v0.12.0 files during the transition.
 2. In a protected copy, upgrade both HCL headers and rename owner `resource_grants` to
    `infrastructure_grants`. Preserve the current grant values and operator files. The new
    version alone does not enroll managed hosting or change existing destinations.
-3. Add the two approved offerings and grants. Mark the `s3-bucket` offering with
-   `site_origin = true` and select it in the `static-site` offering's `origin`.
+3. Add the two approved offerings and grants. Select the private `s3-bucket` in the static-site offering's
+   `origin = { uses = "site-bucket" }`. Give the S3 grant a dependency entry
+   `dependencies = { "public-static-site" = ["site-bucket"] }`.
    Bind the project to its public site and set the site's `hosting` map with the
    logical resource, environment and approved hosted zone. Both grants must allow that
    logical name and environment. Approval required by either grant covers the pair.
@@ -77,6 +78,39 @@ publisher policy and writes the protected binding after both ledger records beco
 Run the existing `jaws core preview` and `jaws core publish` commands with the generated
 `--s3-binding`, the captured build artifact and its reviewed publish plan. Keep the binding
 in owner-controlled storage. Pass the `site` directory only in the project HCL.
+
+## Compose a separately declared bucket
+
+Add `resource "content"` for the directly granted `site-bucket` and use
+`origin = resource.content.origin` inside `resource "web"`. The reference
+resolves within the same project and environment. The S3 grant must authorize
+both the direct offering and its use by the site. See the [composed operator
+example](../examples/managed-static-site/composed-operator.json) for separate
+bucket-data and site-publishing roles. Configure the hosting prefix as a strict
+subdirectory of the bucket's protected data prefix, outside publishing history.
+
+Run the same hosting preview and apply commands. A fresh request establishes a
+private, encrypted, versioned origin before it creates the edge. For a ready
+origin, preview reuses the recorded bucket identity and S3 slot, even when the
+S3 ceiling is full. The owner reviews existing content in the exact public
+prefix, pauses its former writers and signs the reviewed digest. Pass
+`--owner-signature "$owner_signature"` to `hosting apply` along with any signature
+required by either grant.
+
+The ready-origin handoff accepts a JAWS-managed standalone bucket with the
+embedded private-bucket root and its unchanged security policy. Core holds the
+existing row and reserves only the hosting slot. Under one S3 state lock it
+moves the bucket addresses within the same backend and installs the combined
+policy. The original bucket role retains access within its private scope and
+cannot write to the reserved public subtree. Core keeps both rows bound to the
+same owner and issues a publisher binding after verification. The standalone
+bucket command cannot apply or release an origin after attachment.
+
+A bucket managed by a different module, with an adopted policy, or with a
+different account, region, role set or incompatible state requires separate
+owner reconciliation. Keep earlier automation or direct backend writers
+disabled during the handoff. An interrupted apply retains the same backend and
+both charged records. Retry through hosting with the same signed plan.
 
 ## Adopt a compatible existing public site
 

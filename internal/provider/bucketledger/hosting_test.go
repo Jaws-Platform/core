@@ -117,3 +117,56 @@ func TestHostingUsesOneConditionalTransaction(t *testing.T) {
 		}
 	}
 }
+
+func TestAttachmentReusesConditionalReadyOriginWithoutCharging(t *testing.T) {
+	const table = "arn:aws:dynamodb:us-east-1:111111111111:table/example-provisioning"
+	origin := bucket.Binding{ID: "existing", Name: "content", Project: "docs", Kind: bucket.Kind, Account: "333333333333",
+		PhysicalName: "prior-s3-origin", Environment: "prod", StateBucket: "state", StateKey: "origin.tfstate"}
+	site := origin
+	site.ID, site.Kind, site.Name, site.OriginName, site.HostingOwner, site.ReusedOrigin = "site", hosting.Kind, "web", "content", "site", true
+	original, _ := json.Marshal(origin)
+	origin.HostingOwner = site.ID
+	var transactions []map[string]json.RawMessage
+	cfg := aws.Config{Region: "us-east-1", Credentials: credentials.NewStaticCredentialsProvider("test", "test", ""),
+		HTTPClient: hostingLedgerHTTP(func(req *http.Request) (*http.Response, error) {
+			body := "{}"
+			switch req.Header.Get("X-Amz-Target") {
+			case "DynamoDB_20120810.GetItem":
+				wire, err := io.ReadAll(req.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(wire), "binding/content") {
+					item := map[string]map[string]string{"pk": {"S": "docs/s3-bucket"}, "sk": {"S": "binding/content"},
+						"binding": {"S": string(original)}, "phase": {"S": bucket.Ready}}
+					raw, _ := json.Marshal(map[string]any{"Item": item})
+					body = string(raw)
+				}
+			case "DynamoDB_20120810.TransactWriteItems":
+				var input struct {
+					Items []map[string]json.RawMessage `json:"TransactItems"`
+				}
+				if err := json.NewDecoder(req.Body).Decode(&input); err != nil {
+					t.Fatal(err)
+				}
+				transactions = append(transactions, input.Items...)
+			default:
+				t.Fatalf("unexpected request: %s", req.Header.Get("X-Amz-Target"))
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+		}),
+	}
+	s := &Store{table: aws.String(table), db: dynamodb.NewFromConfig(cfg)}
+	if err := s.ReserveHosting(t.Context(), hosting.Plan{Pair: hosting.Pair{Site: site, Origin: origin},
+		SiteLimit: 1, OriginLimit: 0, Spec: hosting.Spec{Hostname: "docs.example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(transactions) != 5 {
+		t.Fatalf("attachment writes=%d", len(transactions))
+	}
+	update := string(transactions[2]["Update"])
+	if !strings.Contains(update, "binding/content") || !strings.Contains(update, "binding = :standalone AND phase = :ready") ||
+		!strings.Contains(update, `"S":"ready"`) || strings.Contains(update, "occupied") {
+		t.Fatalf("attachment did not conditionally claim the prior row: %s", update)
+	}
+}

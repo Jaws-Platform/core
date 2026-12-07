@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -42,8 +43,9 @@ type siteHosting struct {
 }
 
 type offering struct {
-	Kind, Origin string
-	SiteOrigin   bool `json:"site_origin"`
+	Kind       string
+	Origin     json.RawMessage
+	SiteOrigin bool `json:"site_origin"`
 }
 
 type application struct {
