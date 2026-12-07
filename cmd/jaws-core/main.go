@@ -320,7 +320,7 @@ func runJAWS(args []string, out, stderr io.Writer) int {
 
 Groups:
   core    Validate declarations, preview or publish sites and mirrors, and manage infrastructure
-  beacon  Inspect a deployed Beacon as a customer operator
+  beacon  Submit, inspect, and cancel operations, or inspect a deployed Beacon service
 
 Run jaws <group> --help for group commands.`
 	if len(args) == 0 {

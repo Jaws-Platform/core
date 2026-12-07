@@ -16,7 +16,17 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 )
 
-const beaconUsage = "usage: jaws beacon status --service-arn ARN"
+const beaconECSStatusUsage = "usage: jaws beacon status --service-arn ARN"
+
+const beaconUsage = `Usage: jaws beacon <command> [options]
+
+  submit --project NAME --request-id ID --digest sha256:HEX
+  status --project NAME --operation-id ID
+  cancel --project NAME --operation-id ID
+  status --service-arn ARN
+
+Set JAWS_BEACON_URL to the private API stage URL and use an authorized AWS role.
+The local fixture also accepts a loopback URL and JAWS_BEACON_TOKEN.`
 
 // A long ECS service ARN pins the AWS partition, region, account and cluster.
 var beaconServiceARN = regexp.MustCompile(`^arn:[a-z0-9-]+:ecs:[a-z0-9-]+:[0-9]{12}:service/[A-Za-z0-9_-]{1,255}/[A-Za-z0-9_-]{1,255}$`)
@@ -26,34 +36,54 @@ func runBeacon(args []string, out, stderr io.Writer, describe func(context.Conte
 		fmt.Fprintln(stderr, beaconUsage)
 		return 2
 	}
+	var err error
 	switch args[0] {
 	case "--help", "-h", "help":
 		fmt.Fprintln(out, beaconUsage)
 		return 0
 	case "status":
-		if err := beaconStatus(args[1:], out, stderr, describe); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				return 0
-			}
-			fmt.Fprintf(stderr, "beacon status failed: %v\n", err)
-			return 2
-		}
-		return 0
+		err = beaconStatus(args[1:], out, stderr, describe)
+	case "submit", "cancel":
+		err = beaconOperationCommand(args[0], args[1:], out, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown beacon command %q\n%s\n", args[0], beaconUsage)
 		return 2
 	}
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	fmt.Fprintf(stderr, "beacon %s failed: %v\n", args[0], err)
+	return 2
 }
 
 func beaconStatus(args []string, out, stderr io.Writer, describe func(context.Context, string, *ecs.DescribeServicesInput) (*ecs.DescribeServicesOutput, error)) error {
 	f := flag.NewFlagSet("jaws beacon status", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	service := f.String("service-arn", "", "long ECS service ARN of the deployed Beacon")
+	project := f.String("project", "", "enrolled project of the operation")
+	operationID := f.String("operation-id", "", "Beacon operation ID or legacy release ID")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
+	var ecsStatus, operationStatus bool
+	f.Visit(func(option *flag.Flag) {
+		if option.Name == "service-arn" {
+			ecsStatus = true
+		} else {
+			operationStatus = true
+		}
+	})
+	if ecsStatus && operationStatus {
+		return errors.New("use --service-arn or --project and --operation-id")
+	}
+	if operationStatus {
+		if f.NArg() != 0 {
+			return errors.New("beacon status takes no positional arguments")
+		}
+		return runBeaconOperation("status", beaconOperationInput{project: *project, operationID: *operationID}, out)
+	}
 	if f.NArg() != 0 || !beaconServiceARN.MatchString(*service) {
-		return errors.New(beaconUsage + " (requires a long ECS service ARN with cluster and service names)")
+		return errors.New(beaconECSStatusUsage + " (requires a long ECS service ARN with cluster and service names)")
 	}
 	cluster, err := arn.Parse(*service)
 	if err != nil {
