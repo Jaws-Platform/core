@@ -28,6 +28,7 @@ type OwnershipBinding struct {
 var (
 	accountID  = regexp.MustCompile(`^[0-9]{12}$`)
 	bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	managedID  = regexp.MustCompile(`^[a-f0-9]{32}$`)
 	regionName = regexp.MustCompile(`^[a-z]{2}(-[a-z0-9]+)+-[0-9]+$`)
 )
 
@@ -67,6 +68,15 @@ func ReadBinding(path string, logical config.SiteBinding) (OperatorBinding, erro
 	}
 	if hasPrivateEdge {
 		expectedFields++
+	}
+	managed, hasManaged := fields["managed_hosting"]
+	if hasManaged {
+		expectedFields++
+	}
+	if hasManaged != (logical.ManagedAccount != "") ||
+		hasManaged && (managed == nil || !managedID.MatchString(*managed) || !hasDistribution || !hasState || logical.Private ||
+			*fields["expected_bucket_owner"] != logical.ManagedAccount) {
+		return OperatorBinding{}, fmt.Errorf("managed hosting requires a verified publisher binding in the enrolled account")
 	}
 	if len(fields) != expectedFields {
 		return OperatorBinding{}, fmt.Errorf("unexpected fields in S3 binding")

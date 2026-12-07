@@ -178,6 +178,9 @@ func runSite(command string, o options, out io.Writer, openTarget targetOpener) 
 	if err != nil {
 		return 2, err
 	}
+	if b.ManagedAccount != "" && (o.s3Binding == "" || o.plan == "") {
+		return 2, errors.New("managed hosting requires its verified --s3-binding and --plan")
+	}
 	if b.Private && (o.s3Binding == "" || o.plan == "") {
 		return 2, errors.New("private-site requires an operator-owned --s3-binding and --plan")
 	}
@@ -256,7 +259,7 @@ func showPreview(out io.Writer, preview site.Preview, label string, b config.Sit
 }
 
 func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
-	usage := "usage: jaws-core {validate|preview|publish|mirror|bucket|service|workforce|contacts} [options]"
+	usage := "usage: jaws-core {validate|preview|publish|mirror|bucket|hosting|service|workforce|contacts} [options]"
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -283,6 +286,8 @@ func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
 		err = runMirror(context.Background(), args[1:], out, stderr)
 	case "bucket":
 		err = runBucket(context.Background(), args[1:], out, stderr, openBucketProviders)
+	case "hosting":
+		err = runHosting(context.Background(), args[1:], out, stderr, openHosting)
 	case "preview", "publish":
 		var o options
 		o, err = siteOptions(command, args[1:], stderr)

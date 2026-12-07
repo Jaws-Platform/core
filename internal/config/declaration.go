@@ -285,7 +285,12 @@ func readDeclaration(path, typ string) (*declaration, error) {
 
 func (d *declaration) validate(typ string) error {
 	name := typ + ".schema.json"
-	file, err := contract.Schemas().Open(name)
+	version, _ := d.data["contract_version"].(string)
+	schemas, err := contract.SchemasFor(version)
+	if err != nil {
+		return d.problem("contract_version", "unsupported Contract version %q; use 0.11.0 or 0.12.0", version)
+	}
+	file, err := schemas.Open(name)
 	if err != nil {
 		return err
 	}

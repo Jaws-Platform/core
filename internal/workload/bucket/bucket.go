@@ -42,6 +42,8 @@ type Binding struct {
 	StateKey      string `json:"state_key,omitempty"`
 	InitialModule string `json:"initial_module_sha256,omitempty"`
 	AdoptedConfig string `json:"adopted_config_sha256,omitempty"`
+	// HostingOwner marks an origin reserved by a coupled hosting operation.
+	HostingOwner string `json:"hosting_owner,omitempty"`
 }
 
 // BackendKey resolves the original v0.5 layout for bindings recorded before
@@ -140,6 +142,9 @@ func Apply(ctx context.Context, store Ledger, engine Engine, reviewed, current P
 		}
 	}
 	b := current.Binding
+	if b.HostingOwner != "" {
+		return nil, errors.New("this bucket is owned by a static site")
+	}
 	switch current.Action {
 	case "retain":
 		// An interrupted create remains charged until it is safely reconciled. A

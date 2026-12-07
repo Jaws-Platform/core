@@ -258,7 +258,7 @@ func (f *bucketFixture) requireApprovalHold(t *testing.T, path, sig, want string
 
 func TestBucketGrantEntryPoints(t *testing.T) {
 	for _, tc := range []struct{ name, field string }{
-		{"absent-grant", "resource_grants"}, {"environment", "environments"}, {"name", "allowed_names"}, {"versioning", "versioning"}, {"offering", "infrastructure"},
+		{"absent-grant", "infrastructure_grants"}, {"environment", "environments"}, {"name", "allowed_names"}, {"versioning", "versioning"}, {"offering", "infrastructure"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newBucketFixture(t)

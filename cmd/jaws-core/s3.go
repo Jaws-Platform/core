@@ -60,7 +60,7 @@ func runS3(command string, o options, req site.Request, build site.Build, hub *c
 	dist, err := cloudfront.Verify(ctx, cfg, cloudfront.Binding{
 		DistributionID: dest.DistributionID, ExpectedOwner: dest.Owner, URL: logical.URL,
 		Bucket: dest.Bucket, Prefix: dest.Prefix, Region: dest.Region,
-		PrivateEdgeETag: dest.PrivateEdgeETag, MirrorRoutes: logical.Mirrors,
+		PrivateEdgeETag: dest.PrivateEdgeETag, MirrorRoutes: logical.Mirrors, RequireOAC: logical.ManagedAccount != "",
 	})
 	if err != nil {
 		return 2, err

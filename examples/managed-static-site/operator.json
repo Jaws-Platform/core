@@ -1,0 +1,23 @@
+{
+  "state_bucket": "example-tooling-infrastructure-state",
+  "state_region": "us-west-2",
+  "provisioning_table": "arn:aws:dynamodb:us-west-2:111111111111:table/example-provisioning",
+  "tofu_archive": "/protected/tools/tofu_1.13.11_linux_amd64.zip",
+  "approval_public_key": "REPLACE_WITH_PROTECTED_ED25519_APPROVAL_KEY",
+  "owner_public_key": "REPLACE_WITH_PROTECTED_ED25519_OWNER_KEY",
+  "targets": {},
+  "hosting_targets": {
+    "docs": {
+      "prod": {
+        "account": "333333333333",
+        "region": "us-west-2",
+        "provision_role": "arn:aws:iam::333333333333:role/docs-hosting-provision",
+        "data_role": "arn:aws:iam::333333333333:role/docs-publisher",
+        "recovery_role": "arn:aws:iam::333333333333:role/docs-origin-recovery",
+        "dns_role": "arn:aws:iam::111111111111:role/docs-hosting-dns",
+        "prefix": "site/",
+        "certificate_arn": "arn:aws:acm:us-east-1:333333333333:certificate/11111111-2222-3333-4444-555555555555"
+      }
+    }
+  }
+}

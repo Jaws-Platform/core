@@ -148,6 +148,12 @@ An organization or nested OU can list `applications = ["research", "analytics"]`
 
 Core checks the protected destination against application placement for buckets, service hosts, S3 site origins and private mirrors. Tooling stores retain their own regions. An existing or in-flight bucket keeps its recorded binding. A changed application region requires a separate migration review. Catalog fields such as `display_name`, `description`, `homepage`, `icon` and `tags` have no effect on the policy revision. A managed group's directory display name remains part of its identity.
 
+### Managed public static sites
+
+Use `jaws core hosting` to provision a private S3 origin and its public CloudFront site before
+publishing. An owner can also adopt compatible live hosting with a zero-change handoff.
+[Setup, provisioning and migration](docs/managed-static-sites.md)
+
 ### Upgrade to Contract v0.11.0
 
 Keep the previous Core binary, declarations, operator bindings and reviewed plans together for recovery. In a separate copy, update both version headers to `0.11.0` and migrate the owner registries, filenames, block names and grants together.
