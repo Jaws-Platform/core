@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.18.0](https://github.com/Jaws-Platform/core/compare/v0.17.0...v0.18.0) (2026-12-07)
+
+
+### Features
+
+* **cli:** compose static sites with declared bucket origins ([#52](https://github.com/Jaws-Platform/core/issues/52)) ([d35c02f](https://github.com/Jaws-Platform/core/commit/d35c02f1991f35530c1781bd25fb3a33c65584ef))
+* **cli:** provision and adopt managed public static sites ([#50](https://github.com/Jaws-Platform/core/issues/50)) ([365a719](https://github.com/Jaws-Platform/core/commit/365a71997c6cbe4db26ebd166ed0b1b68fea4ec9))
+
 ## [0.17.0](https://github.com/Jaws-Platform/core/compare/v0.16.0...v0.17.0) (2026-12-06)
 
 
