@@ -15,21 +15,35 @@ type Platform struct {
 	PolicyRevision string `json:"-"`
 	Tooling        string `json:"tooling_account"`
 	WorkforcePolicy
-	Contacts ContactPolicy       `json:"-"`
-	Profiles map[string]struct{} `json:"profile"`
-	Sites    map[string]struct {
-		URL      string
-		Owned    []string `json:"owned_files"`
-		Paths    []string `json:"owned_paths"`
-		Audience []string
-		Mounts   map[string]struct {
-			ReadPrefixes []string `json:"read_prefixes"`
-		}
-	} `json:"site"`
-	Pipelines    map[string]pipeline              `json:"pipeline"`
-	Offerings    map[string]struct{ Kind string } `json:"infrastructure"`
-	Projects     map[string]projectBinding        `json:"project"`
-	Applications map[string]application           `json:"application"`
+	Contacts     ContactPolicy               `json:"-"`
+	Profiles     map[string]struct{}         `json:"profile"`
+	Sites        map[string]siteRegistration `json:"site"`
+	Pipelines    map[string]pipeline         `json:"pipeline"`
+	Offerings    map[string]offering         `json:"infrastructure"`
+	Projects     map[string]projectBinding   `json:"project"`
+	Applications map[string]application      `json:"application"`
+}
+
+type siteRegistration struct {
+	URL      string
+	Owned    []string `json:"owned_files"`
+	Paths    []string `json:"owned_paths"`
+	Audience []string
+	Hosting  *siteHosting
+	Mounts   map[string]struct {
+		ReadPrefixes []string `json:"read_prefixes"`
+	}
+}
+
+type siteHosting struct {
+	Resource, Environment string
+	ZoneID                string `json:"hosted_zone_id"`
+	ErrorPage             string `json:"error_page"`
+}
+
+type offering struct {
+	Kind, Origin string
+	SiteOrigin   bool `json:"site_origin"`
 }
 
 type application struct {
@@ -46,7 +60,8 @@ type projectBinding struct {
 	Jobs, Deployments map[string]operationBinding
 	Environments      map[string]string
 	ImageSources      []string                 `json:"image_sources"`
-	Grants            map[string]resourceGrant `json:"resource_grants"`
+	Grants            map[string]resourceGrant `json:"infrastructure_grants"`
+	LegacyGrants      map[string]resourceGrant `json:"resource_grants"`
 }
 
 type gate struct {
@@ -91,15 +106,16 @@ type Project struct {
 }
 
 type SiteBinding struct {
-	Pipeline  string   `json:"pipeline,omitempty"`
-	Project   string   `json:"project"`
-	Site      string   `json:"site"`
-	URL       string   `json:"url"`
-	Directory string   `json:"directory"`
-	Owned     []string `json:"owned_files"`
-	Paths     []string `json:"owned_paths,omitempty"`
-	Private   bool     `json:"private_site,omitempty"`
-	Mirrors   []string `json:"mirror_routes,omitempty"`
+	Pipeline       string   `json:"pipeline,omitempty"`
+	Project        string   `json:"project"`
+	Site           string   `json:"site"`
+	URL            string   `json:"url"`
+	Directory      string   `json:"directory"`
+	Owned          []string `json:"owned_files"`
+	Paths          []string `json:"owned_paths,omitempty"`
+	Private        bool     `json:"private_site,omitempty"`
+	Mirrors        []string `json:"mirror_routes,omitempty"`
+	ManagedAccount string   `json:"-"`
 }
 
 func LoadPlatform(path string) (*Platform, error) {
@@ -142,6 +158,15 @@ func loadPlatform(path string, warn func(error)) (*Platform, error) {
 		if err := p.resolveApplications(); err != nil {
 			return nil, err
 		}
+	}
+	if d.data["contract_version"] == "0.11.0" {
+		for name, entry := range p.Projects {
+			entry.Grants = entry.LegacyGrants
+			p.Projects[name] = entry
+		}
+	}
+	if err := p.checkSiteHosting(); err != nil {
+		return nil, err
 	}
 	p.PolicyRevision = d.revision
 	if _, ok := p.Accounts[p.Tooling]; p.Tooling != "" && !ok {
@@ -238,6 +263,9 @@ func (p *Platform) loadProject(d *declaration, repo string) (*Project, error) {
 	if err := d.validate("project"); err != nil {
 		return nil, err
 	}
+	if d.data["contract_version"] != p.data["contract_version"] {
+		return nil, d.problem("contract_version", "project and platform must use the same Contract version (%v)", p.data["contract_version"])
+	}
 	if err := d.decode(proj); err != nil {
 		return nil, err
 	}
@@ -250,7 +278,11 @@ func (p *Platform) loadProject(d *declaration, repo string) (*Project, error) {
 		return nil, proj.problem("project", "repository URL must match the enrolled URL %q exactly", entry.Repository)
 	}
 	for _, name := range slices.Sorted(maps.Keys(proj.Resource)) {
-		if _, err := p.ResolveBucket(proj, name); err != nil {
+		if p.Offerings[proj.Resource[name].Uses].Kind == "static-site" {
+			if _, err := p.ResolveHosting(proj, name); err != nil {
+				return nil, err
+			}
+		} else if _, err := p.ResolveBucket(proj, name); err != nil {
 			return nil, err
 		}
 	}
@@ -365,6 +397,13 @@ func (p *Platform) ResolveSite(proj *Project, name string) (SiteBinding, error) 
 	}
 	slices.Sort(paths)
 	binding := SiteBinding{Project: proj.Name, Site: alias, URL: site.URL, Directory: op.Inputs["directory"].(string), Owned: owned, Paths: paths}
+	if site.Hosting != nil {
+		grant, err := p.ResolveHosting(proj, site.Hosting.Resource)
+		if err != nil {
+			return SiteBinding{}, err
+		}
+		binding.ManagedAccount = grant.Hosting.AccountID
+	}
 	if workload == "private-site" {
 		binding.Private = true
 		for _, mount := range slices.Sorted(maps.Keys(site.Mounts)) {

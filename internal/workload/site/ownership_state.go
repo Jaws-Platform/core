@@ -87,6 +87,22 @@ func (o *Ownership) load(ctx context.Context, req Request) (ownershipRecord, str
 	return saved, revision, nil
 }
 
+// VerifyHandoff requires the existing publisher's most recent record and
+// rejects an unfinished publish. It only reads the versioned history.
+func (o *Ownership) VerifyHandoff(ctx context.Context, req Request) error {
+	saved, revision, err := o.load(ctx, req)
+	if err != nil {
+		return err
+	}
+	if revision == "" {
+		return fmt.Errorf("handoff requires an existing publisher ownership record")
+	}
+	if saved.Pending != nil {
+		return fmt.Errorf("finish the pending publication on its original plan before adoption")
+	}
+	return nil
+}
+
 func (o *Ownership) review(ctx context.Context, req Request) (*ownershipReview, error) {
 	if o == nil {
 		if len(req.Binding.Paths) > 0 {

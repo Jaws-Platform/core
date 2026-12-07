@@ -32,7 +32,7 @@ func TestReleasedBucketDeclarations(t *testing.T) {
 		t.Fatalf("unexpected grant: %+v", grant)
 	}
 	for fixture, field := range map[string]string{
-		"absent-grant": "resource_grants", "environment": "environments", "name": "allowed_names", "versioning": "versioning",
+		"absent-grant": "infrastructure_grants", "environment": "environments", "name": "allowed_names", "versioning": "versioning",
 	} {
 		t.Run(fixture, func(t *testing.T) {
 			_, err := platform.LoadProject(filepath.Join(root, "rejected/bucket-"+fixture+".hcl"), "")

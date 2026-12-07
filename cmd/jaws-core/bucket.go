@@ -30,14 +30,15 @@ type bucketOperator struct {
 	operatorDir      string
 	// The planner and engine share one snapshot per invoked operation.
 	loadLegacyPlan map[string]func() (bucket.Plan, error)
-	StateKMSKey    string                             `json:"state_kms_key,omitempty"`
-	StateBucket    string                             `json:"state_bucket"`
-	StateRegion    string                             `json:"state_region"`
-	Table          string                             `json:"provisioning_table"`
-	TofuArchive    string                             `json:"tofu_archive"`
-	ApprovalKey    string                             `json:"approval_public_key"`
-	OwnerKey       string                             `json:"owner_public_key"`
-	Targets        map[string]map[string]bucketTarget `json:"targets"`
+	StateKMSKey    string                              `json:"state_kms_key,omitempty"`
+	StateBucket    string                              `json:"state_bucket"`
+	StateRegion    string                              `json:"state_region"`
+	Table          string                              `json:"provisioning_table"`
+	TofuArchive    string                              `json:"tofu_archive"`
+	ApprovalKey    string                              `json:"approval_public_key"`
+	OwnerKey       string                              `json:"owner_public_key"`
+	Targets        map[string]map[string]bucketTarget  `json:"targets"`
+	HostingTargets map[string]map[string]hostingTarget `json:"hosting_targets,omitempty"`
 }
 
 type bucketTarget struct {
@@ -236,10 +237,12 @@ func (r bucketRequest) operate(ctx context.Context, command string, out io.Write
 			return err
 		}
 		for _, name := range slices.Sorted(maps.Keys(r.project.Resource)) {
-			fmt.Fprintf(out, "requested\t%s\n", name)
+			if _, err := r.hub.ResolveBucket(r.project, name); err == nil {
+				fmt.Fprintf(out, "requested\t%s\n", name)
+			}
 		}
 		for _, rec := range records {
-			if _, declared := r.project.Resource[rec.Binding.Name]; !declared {
+			if _, declared := r.project.Resource[rec.Binding.Name]; !declared && rec.Binding.HostingOwner == "" {
 				fmt.Fprintf(out, "retain\t%s\t%s\t%s\n", rec.Binding.Name, rec.Status, rec.Binding.PhysicalName)
 			}
 		}
@@ -294,6 +297,9 @@ func (r bucketRequest) plan(ctx context.Context, reviewed bucket.Plan) (bucket.P
 		StateBucket: r.op.StateBucket, StateKMSKey: r.op.StateKMSKey, Table: r.op.Table,
 		Engine: tofuVersion, Provider: providerVersion, Module: moduleDigest,
 		Settings: bucket.Settings{Visibility: "private", Versioning: true, OnRemoval: "retain", Encryption: "AES256"},
+	}
+	if existing != nil && existing.Binding.HostingOwner != "" {
+		return p, true, errors.New("this origin is owned by a static site; use hosting")
 	}
 	if existing != nil && existing.Status == bucket.NameConflict {
 		return p, true, errors.New("recorded S3 name collision; drain writers, review owner release for collision, then preview again")

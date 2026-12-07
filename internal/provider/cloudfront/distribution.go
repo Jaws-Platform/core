@@ -21,6 +21,7 @@ import (
 // Binding joins the authorized S3 site to the platform's CloudFront distribution.
 type Binding struct {
 	DistributionID, ExpectedOwner, URL, Bucket, Prefix, Region string
+	RequireOAC                                                 bool
 	PrivateEdgeETag                                            string
 	MirrorRoutes                                               []string
 }
@@ -113,6 +114,11 @@ func (d *Distribution) verify(ctx context.Context) error {
 			return errors.New("CloudFront configuration differs from the reviewed private_edge_etag")
 		}
 		return verifyPrivateRoutes(b, config, origins, contentID)
+	}
+	if b.RequireOAC && (!privateS3Origin(origin) ||
+		config.DefaultCacheBehavior.ViewerProtocolPolicy != types.ViewerProtocolPolicyRedirectToHttps ||
+		config.ViewerCertificate == nil || aws.ToString(config.ViewerCertificate.ACMCertificateArn) == "") {
+		return errors.New("managed public site requires S3 origin access control and a custom HTTPS certificate")
 	}
 	if len(origins) != 1 || (config.CacheBehaviors != nil && (len(config.CacheBehaviors.Items) != 0 || aws.ToInt32(config.CacheBehaviors.Quantity) != 0)) {
 		return errors.New("CloudFront public site binding requires a single origin and default cache behavior")

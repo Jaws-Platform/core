@@ -44,6 +44,9 @@ func (r bucketRequest) release(ctx context.Context, command string, out io.Write
 	if existing == nil {
 		return errors.New("no charged binding")
 	}
+	if existing.Binding.HostingOwner != "" {
+		return errors.New("a managed site origin cannot be released independently")
+	}
 	receipt := capacityRelease{Format: "jaws.owner-capacity-release.v1", Record: *existing, Table: r.op.Table, Repository: r.o.repo, Policy: r.hub.PolicyRevision, Disposition: r.o.disposition, Recipient: r.o.recipient}
 	if existing.Binding.StateBucket == "" {
 		tooling := r.hub.Accounts[r.hub.Tooling].ID

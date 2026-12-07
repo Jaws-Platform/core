@@ -152,6 +152,9 @@ func (s *Store) transact(ctx context.Context, writes ...types.TransactWriteItem)
 // Reserve commits the project-wide counter and the identity to be created in
 // the same transaction. A lost response is resolved using a consistent read.
 func (s *Store) Reserve(ctx context.Context, b bucket.Binding, limit int) (*bucket.Record, error) {
+	if b.HostingOwner != "" || b.Kind != bucket.Kind {
+		return nil, errors.New("use the coupled hosting reservation for a site or origin")
+	}
 	existing, err := s.Lookup(ctx, b.Project, b.Kind, b.Name)
 	if err != nil {
 		return nil, err
@@ -203,6 +206,9 @@ func (s *Store) Reserve(ctx context.Context, b bucket.Binding, limit int) (*buck
 }
 
 func (s *Store) Transition(ctx context.Context, b bucket.Binding, from, to string) error {
+	if b.HostingOwner != "" || b.Kind != bucket.Kind {
+		return errors.New("use the coupled hosting transition for a site or origin")
+	}
 	if !(to == bucket.Ready && (from == bucket.InFlight || from == bucket.Ready) || from == bucket.Ready && to == bucket.Retained || from == bucket.InFlight && to == bucket.NameConflict) {
 		return fmt.Errorf("invalid ownership transition %q to %q", from, to)
 	}
@@ -223,6 +229,9 @@ func (s *Store) Transition(ctx context.Context, b bucket.Binding, from, to strin
 // Matching the full binding (including its unique ID) prevents a stale release
 // from freeing a slot reallocated under the same name.
 func (s *Store) Release(ctx context.Context, b bucket.Binding, from string) error {
+	if b.HostingOwner != "" || b.Kind != bucket.Kind {
+		return errors.New("a site origin cannot be released independently")
+	}
 	if from != bucket.Retained && from != bucket.InFlight && from != bucket.Ready && from != bucket.NameConflict {
 		return fmt.Errorf("unknown binding status for owner reconciliation")
 	}
