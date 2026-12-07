@@ -107,3 +107,35 @@ run "publish_policy_uses_dedicated_role" {
     error_message = "Publisher permissions must be installed on the dedicated role."
   }
 }
+
+run "composed_origin_reserves_public_subtree" {
+  command = plan
+
+  variables {
+    standalone_role   = "arn:aws:iam::333333333333:role/docs-private-data"
+    standalone_prefix = "assets/"
+    prefix            = "assets/web/"
+  }
+
+  assert {
+    condition = one([
+      for statement in jsondecode(aws_s3_bucket_policy.origin.policy).Statement : statement
+      if statement.Sid == "ReservePublicContentForPublisher"
+      ]) == {
+      Sid       = "ReservePublicContentForPublisher"
+      Effect    = "Deny"
+      Principal = { AWS = var.standalone_role }
+      Action    = "s3:PutObject"
+      Resource  = "arn:aws:s3:::example-docs-web/assets/web/*"
+    }
+    error_message = "The standalone bucket role cannot write into the site publisher's reserved subtree."
+  }
+
+  assert {
+    condition = one([
+      for statement in jsondecode(aws_s3_bucket_policy.origin.policy).Statement : statement
+      if statement.Sid == "StandaloneObjects"
+    ]).Resource == "arn:aws:s3:::example-docs-web/assets/*"
+    error_message = "Transfer must preserve the standalone role's original private data scope."
+  }
+}

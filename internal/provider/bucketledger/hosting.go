@@ -18,11 +18,19 @@ func members(pair hosting.Pair) []bucket.Binding {
 
 func checkPair(pair hosting.Pair) error {
 	site, origin := pair.Site, pair.Origin
-	if site.Kind != hosting.Kind || origin.Kind != bucket.Kind || site.ID == "" || site.ID != origin.ID ||
+	if site.Kind != hosting.Kind || origin.Kind != bucket.Kind || site.ID == "" || origin.ID == "" ||
 		origin.HostingOwner != site.ID || site.HostingOwner != site.ID || site.Project != origin.Project ||
-		site.Name != origin.Name || site.Account != origin.Account || site.Environment != origin.Environment ||
-		site.PhysicalName != origin.PhysicalName {
+		site.Account != origin.Account || site.Environment != origin.Environment || site.PhysicalName != origin.PhysicalName ||
+		site.StateKey != origin.StateKey || site.StateBucket != origin.StateBucket || site.StateRegion != origin.StateRegion ||
+		site.StateKMSKey != origin.StateKMSKey {
 		return errors.New("invalid coupled hosting ownership")
+	}
+	if site.OriginName == "" {
+		if site.ReusedOrigin || site.Name != origin.Name || site.ID != origin.ID {
+			return errors.New("invalid implicit hosting origin")
+		}
+	} else if site.OriginName != origin.Name || site.Name == origin.Name || site.ID == origin.ID {
+		return errors.New("invalid declared hosting origin")
 	}
 	return nil
 }
@@ -31,6 +39,8 @@ func (s *Store) ReserveHosting(ctx context.Context, plan hosting.Plan) error {
 	if err := checkPair(plan.Pair); err != nil {
 		return err
 	}
+	originBefore := plan.Pair.Origin
+	originBefore.HostingOwner = ""
 	// A consistent read after an uncertain transaction can span the next
 	// transaction. A disagreement is safe to retry against the same binding.
 	observe := func() (bool, error) {
@@ -42,12 +52,17 @@ func (s *Store) ReserveHosting(ctx context.Context, plan hosting.Plan) error {
 			}
 			status := "absent"
 			if r != nil {
+				if b.Kind == bucket.Kind && plan.Pair.Site.ReusedOrigin && previous == "absent" &&
+					r.Binding == originBefore && r.Status == bucket.Ready {
+					return false, nil
+				}
 				if r.Binding != b || r.Status != bucket.Ready && r.Status != bucket.InFlight {
 					return false, fmt.Errorf("%s name %q already belongs to an existing or retained binding", b.Kind, b.Name)
 				}
 				status = r.Status
 			}
-			if previous != "" && previous != status {
+			if previous != "" && (previous != status ||
+				previous == "absent" && b.Kind == bucket.Kind && plan.Pair.Site.ReusedOrigin) {
 				return false, errors.New("coupled ownership changed during reconciliation; recheck")
 			}
 			previous = status
@@ -59,6 +74,18 @@ func (s *Store) ReserveHosting(ctx context.Context, plan hosting.Plan) error {
 	}
 	var writes []types.TransactWriteItem
 	for i, b := range members(plan.Pair) {
+		if i == 1 && plan.Pair.Site.ReusedOrigin {
+			before, _ := json.Marshal(originBefore)
+			after, _ := json.Marshal(b)
+			writes = append(writes, types.TransactWriteItem{Update: &types.Update{
+				TableName: s.table, Key: key(b.Project, b.Kind, "binding/"+b.Name),
+				UpdateExpression:    aws.String("SET binding = :attached, phase = :inflight"),
+				ConditionExpression: aws.String("binding = :standalone AND phase = :ready"),
+				ExpressionAttributeValues: item{":attached": str(string(after)), ":standalone": str(string(before)),
+					":ready": str(bucket.Ready), ":inflight": str(bucket.InFlight)},
+			}})
+			continue
+		}
 		limit := []int{plan.SiteLimit, plan.OriginLimit}[i]
 		if limit <= 0 {
 			return fmt.Errorf("%s creation paused by project quota %d", b.Kind, limit)
@@ -90,6 +117,9 @@ func (s *Store) ReserveHosting(ctx context.Context, plan hosting.Plan) error {
 			return nil
 		}
 		for i, b := range members(plan.Pair) {
+			if i == 1 && plan.Pair.Site.ReusedOrigin {
+				continue
+			}
 			limit := []int{plan.SiteLimit, plan.OriginLimit}[i]
 			if count, readErr := s.Usage(ctx, b.Project, b.Kind); readErr == nil && count >= limit {
 				return fmt.Errorf("%s quota reached: %d occupied, limit %d", b.Kind, count, limit)

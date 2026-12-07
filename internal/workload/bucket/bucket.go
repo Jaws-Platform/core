@@ -44,6 +44,10 @@ type Binding struct {
 	AdoptedConfig string `json:"adopted_config_sha256,omitempty"`
 	// HostingOwner marks an origin reserved by a coupled hosting operation.
 	HostingOwner string `json:"hosting_owner,omitempty"`
+	// The hosting record points to its separately declared origin and records
+	// whether it took over a previously ready provider state.
+	OriginName   string `json:"origin_name,omitempty"`
+	ReusedOrigin bool   `json:"reused_origin,omitempty"`
 }
 
 // BackendKey resolves the original v0.5 layout for bindings recorded before

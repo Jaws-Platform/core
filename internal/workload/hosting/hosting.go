@@ -100,15 +100,15 @@ func Apply(ctx context.Context, ledger Ledger, engine Engine, reviewed, current 
 			return PublishBinding{}, fmt.Errorf("hosting approval required: %w", err)
 		}
 	}
-	if current.Action == "adopt" {
+	if current.Action == "adopt" || current.Action == "attach" {
 		if err := bucket.VerifySignature(ownerKey, owner, current.Digest()); err != nil {
-			return PublishBinding{}, fmt.Errorf("owner adoption approval required: %w", err)
+			return PublishBinding{}, fmt.Errorf("owner approval required for %s: %w", current.Action, err)
 		}
 	}
 	if current.Action == "retain" {
 		return PublishBinding{}, ledger.RetainHosting(ctx, current.Pair)
 	}
-	if current.Action != "ensure" && current.Action != "adopt" {
+	if current.Action != "ensure" && current.Action != "adopt" && current.Action != "attach" {
 		return PublishBinding{}, fmt.Errorf("unknown hosting action %q", current.Action)
 	}
 	b := current.Pair.Site
@@ -120,6 +120,9 @@ func Apply(ctx context.Context, ledger Ledger, engine Engine, reviewed, current 
 		return PublishBinding{}, errors.New("hosting binding changed or was retained; review protected ownership")
 	}
 	ready := record != nil && record.Status == bucket.Ready
+	if current.Pair.Site.ReusedOrigin && !ready && current.Action != "attach" {
+		return PublishBinding{}, errors.New("complete the approved ready-origin attachment before ordinary hosting apply")
+	}
 	if !ready && current.Spec.Previous.Distribution != "" && current.Action != "adopt" {
 		return PublishBinding{}, errors.New("complete protected adoption before ordinary hosting apply")
 	}

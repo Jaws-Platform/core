@@ -133,6 +133,25 @@ func (d *declaration) literal(expr hclsyntax.Expression, field string) (any, err
 	return nil, d.problem(field, "expected a literal value")
 }
 
+// originReference admits one traversal only. All other fields still use the
+// literal parser. The normalized value contains no executable HCL.
+func (d *declaration) originReference(expr hclsyntax.Expression, field string) (map[string]any, error) {
+	d.positions[field] = expr.Range()
+	bad := func() (map[string]any, error) {
+		return nil, d.problem(field, "expected an unquoted resource.<label>.origin traversal")
+	}
+	ref, ok := expr.(*hclsyntax.ScopeTraversalExpr)
+	if !ok || len(ref.Traversal) != 3 || ref.Traversal.RootName() != "resource" {
+		return bad()
+	}
+	resource, resourceOK := ref.Traversal[1].(hcl.TraverseAttr)
+	output, outputOK := ref.Traversal[2].(hcl.TraverseAttr)
+	if !resourceOK || !outputOK || output.Name != "origin" {
+		return bad()
+	}
+	return map[string]any{"resource": resource.Name, "capability": output.Name}, nil
+}
+
 func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string) (map[string]any, error) {
 	result := map[string]any{}
 	for _, name := range slices.Sorted(maps.Keys(body.Attributes)) {
@@ -142,7 +161,13 @@ func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string
 		if slices.Contains(allowed, name) {
 			return nil, d.problem(field, "expected a labeled block")
 		}
-		val, err := d.literal(attr.Expr, field)
+		var val any
+		var err error
+		if name == "origin" && strings.HasPrefix(prefix, "resource.") {
+			val, err = d.originReference(attr.Expr, field)
+		} else {
+			val, err = d.literal(attr.Expr, field)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -288,7 +313,7 @@ func (d *declaration) validate(typ string) error {
 	version, _ := d.data["contract_version"].(string)
 	schemas, err := contract.SchemasFor(version)
 	if err != nil {
-		return d.problem("contract_version", "unsupported Contract version %q; use 0.11.0 or 0.12.0", version)
+		return d.problem("contract_version", "unsupported Contract version %q; use 0.11.0, 0.12.0 or 0.13.0", version)
 	}
 	file, err := schemas.Open(name)
 	if err != nil {

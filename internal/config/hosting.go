@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"maps"
 	"net/url"
 	"regexp"
@@ -13,6 +14,7 @@ var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 type HostingGrant struct {
 	Site, URL, Hostname, ZoneID, ErrorPage, Deployment string
 	Hosting, Origin                                    BucketGrant
+	ExplicitOrigin                                     bool
 }
 
 func siteHostname(raw string) string {
@@ -42,8 +44,12 @@ func siteHostname(raw string) string {
 func (p *Platform) checkSiteHosting() error {
 	for _, name := range slices.Sorted(maps.Keys(p.Offerings)) {
 		off := p.Offerings[name]
-		if off.Kind == "static-site" && !p.Offerings[off.Origin].SiteOrigin {
-			return p.problem("infrastructure."+name+".origin", "select a registered s3-bucket offering with site_origin = true")
+		if off.Kind != "static-site" {
+			continue
+		}
+		origin := p.Offerings[p.defaultOrigin(off)]
+		if origin.Kind != "s3-bucket" || p.data["contract_version"] == "0.12.0" && !origin.SiteOrigin {
+			return p.problem("infrastructure."+name+".origin", "select a registered s3-bucket offering eligible for this version")
 		}
 	}
 	hostnames := map[string]string{}
@@ -106,10 +112,48 @@ func (p *Platform) ResolveHosting(proj *Project, name string) (HostingGrant, err
 			deployment = name
 		}
 	}
-	origin, err := p.resolveInfrastructure(proj, name, p.Offerings[grant.Offering].Origin)
+	origin, err := p.resolveHostingOrigin(proj, grant)
 	if err != nil {
 		return HostingGrant{}, err
 	}
 	return HostingGrant{Site: alias, URL: site.URL, Hostname: siteHostname(site.URL),
-		ZoneID: h.ZoneID, ErrorPage: h.ErrorPage, Deployment: deployment, Hosting: grant, Origin: origin}, nil
+		ZoneID: h.ZoneID, ErrorPage: h.ErrorPage, Deployment: deployment, Hosting: grant, Origin: origin, ExplicitOrigin: proj.Resource[name].Origin != nil}, nil
+}
+
+func (p *Platform) defaultOrigin(off offering) string {
+	if p.data["contract_version"] == "0.12.0" {
+		var alias string
+		_ = json.Unmarshal(off.Origin, &alias) // the versioned schema validated this value
+		return alias
+	}
+	var origin struct{ Uses string }
+	_ = json.Unmarshal(off.Origin, &origin)
+	return origin.Uses
+}
+
+func (p *Platform) resolveHostingOrigin(proj *Project, site BucketGrant) (BucketGrant, error) {
+	defaultAlias := p.defaultOrigin(p.Offerings[site.Offering])
+	if p.data["contract_version"] == "0.12.0" {
+		return p.resolveInfrastructure(proj, site.Name, defaultAlias)
+	}
+	ref := proj.Resource[site.Name].Origin
+	if ref == nil {
+		return p.resolveGrantedOffering(proj, site.Name, site.Name, defaultAlias, site.Offering)
+	}
+	field := "resource." + site.Name + ".origin"
+	if ref.Resource == site.Name {
+		return BucketGrant{}, proj.problem(field, "cannot reference the site itself")
+	}
+	declared, found := proj.Resource[ref.Resource]
+	if !found || p.Offerings[declared.Uses].Kind != "s3-bucket" {
+		return BucketGrant{}, proj.problem(field, "select a declared S3 bucket in this project")
+	}
+	if declared.Environment != site.Environment {
+		return BucketGrant{}, proj.problem(field, "the origin must use the same environment as its site")
+	}
+	origin, err := p.ResolveBucket(proj, ref.Resource)
+	if err != nil {
+		return BucketGrant{}, err
+	}
+	return p.resolveGrantedOffering(proj, site.Name, origin.Name, origin.Offering, site.Offering)
 }
