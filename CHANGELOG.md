@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/Jaws-Platform/core/compare/v0.18.0...v0.19.0) (2026-12-07)
+
+
+### Features
+
+* **cli:** add private beacon api client ([582783c](https://github.com/Jaws-Platform/core/commit/582783cf951457b2ae1bceb80a6a02c7ac8c290c))
+
 ## [0.18.0](https://github.com/Jaws-Platform/core/compare/v0.17.0...v0.18.0) (2026-12-07)
 
 
