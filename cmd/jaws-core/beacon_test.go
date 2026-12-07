@@ -59,3 +59,33 @@ func TestBeaconRejectsUnscopedTarget(t *testing.T) {
 		t.Fatalf("status=%d stderr=%s", code, &stderr)
 	}
 }
+
+func TestBeaconStatusRejectsMixedTargets(t *testing.T) {
+	var out, stderr bytes.Buffer
+	args := []string{"status", "--service-arn", "arn:aws:ecs:us-east-2:111122223333:service/tooling/beacon",
+		"--project", "aster", "--operation-id", "c118ca10-4f82-466a-8574-1ff5a8700291"}
+	code := runBeacon(args, &out, &stderr, func(context.Context, string, *ecs.DescribeServicesInput) (*ecs.DescribeServicesOutput, error) {
+		t.Fatal("mixed status targets must not reach ECS")
+		return nil, nil
+	})
+	if code != 2 || out.Len() != 0 || !strings.Contains(stderr.String(), "use --service-arn or --project and --operation-id") {
+		t.Fatalf("status=%d stdout=%s stderr=%s", code, &out, &stderr)
+	}
+}
+
+func TestBeaconLocalOrigin(t *testing.T) {
+	for _, address := range []string{
+		"http://example.invalid:8080", "http://127.0.0.1", "http://localhost:8080",
+		"https://127.0.0.1:8080", "http://127.0.0.1:8080/v1", "http://127.0.0.1:8080?x=y",
+		"http://user:password@127.0.0.1:8080", "http://127.0.0.1:65536",
+	} {
+		t.Setenv("JAWS_BEACON_URL", address)
+		if _, err := beaconLocalOrigin(); err == nil || strings.Contains(err.Error(), address) {
+			t.Errorf("endpoint %q was accepted or echoed: %v", address, err)
+		}
+	}
+	t.Setenv("JAWS_BEACON_URL", "http://127.0.0.1:8080/")
+	if got, err := beaconLocalOrigin(); got != "http://127.0.0.1:8080" || err != nil {
+		t.Fatalf("loopback origin = %q, %v", got, err)
+	}
+}
