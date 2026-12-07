@@ -1,5 +1,7 @@
 # Prepare Beacon tooling and check service hosts
 
+For a new installation with separately reviewed bootstrap, foundation, and runtime plans, see the [repeatable Tooling onboarding workflow](onboarding.md).
+
 These examples use the forecast project from the published v0.7.0 contract. Its API goes through dev and prod. Its status service can go directly to prod. Both use the same project worker. The account IDs, host IDs and image digests in this directory are fictional.
 
 Core performs setup checks independently. The automated container release requires customer-installed Beacon on Fargate, durable state in DynamoDB and a Lambda worker per release-enabled project. Beacon coordinates a submitted digest across waits and approvals. The worker verifies authority before acting in each workload account. The controller image will have its own source repository and release cycle. Submission, scheduling, worker execution and host replacement are pending.
