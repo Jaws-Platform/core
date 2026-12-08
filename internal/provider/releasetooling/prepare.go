@@ -3,10 +3,13 @@ package releasetooling
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 )
 
@@ -16,6 +19,13 @@ var moduleFiles embed.FS
 // Prepare writes one complete bundle into a new directory. The caller resolves
 // and validates the enrollment before supplying its variables and review.
 func Prepare(dir string, variables, review any) error {
+	return prepare(dir, variables, review, func(bundle *os.Root) error {
+		_, err := copyModule(bundle, moduleFiles, "module")
+		return err
+	})
+}
+
+func prepare(dir string, variables, review any, writeConfig func(*os.Root) error) error {
 	dir = filepath.Clean(dir)
 	parent, err := os.OpenRoot(filepath.Dir(dir))
 	if err != nil {
@@ -45,18 +55,8 @@ func Prepare(dir string, variables, review any) error {
 		return err
 	}
 	defer bundle.Close()
-	files, err := moduleFiles.ReadDir("module")
-	if err != nil {
+	if err := writeConfig(bundle); err != nil {
 		return err
-	}
-	for _, file := range files {
-		data, err := moduleFiles.ReadFile("module/" + file.Name())
-		if err != nil {
-			return err
-		}
-		if err := bundle.WriteFile(file.Name(), data, 0600); err != nil {
-			return err
-		}
 	}
 	for _, document := range []struct {
 		name  string
@@ -82,4 +82,25 @@ func Prepare(dir string, variables, review any) error {
 	}
 	published = true
 	return nil
+}
+
+// copyModule hashes the sorted names and exact bytes as it snapshots the module.
+func copyModule(bundle *os.Root, source fs.FS, directory string) (string, error) {
+	files, err := fs.ReadDir(source, directory)
+	if err != nil {
+		return "", err
+	}
+	tree := sha256.New()
+	for _, file := range files {
+		name := file.Name()
+		data, err := fs.ReadFile(source, path.Join(directory, name))
+		if err != nil {
+			return "", err
+		}
+		if err := bundle.WriteFile(name, data, 0600); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(tree, "%x  %s\n", sha256.Sum256(data), name)
+	}
+	return fmt.Sprintf("%x", tree.Sum(nil)), nil
 }
