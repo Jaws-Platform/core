@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/Jaws-Platform/core/compare/v0.19.0...v0.20.0) (2026-12-08)
+
+
+### Features
+
+* **cli:** pin paused postgresql tooling installer ([3121fd4](https://github.com/Jaws-Platform/core/commit/3121fd4fe0703dc371ba6351c9120171c4a6df1c))
+
 ## [0.19.0](https://github.com/Jaws-Platform/core/compare/v0.18.0...v0.19.0) (2026-12-07)
 
 
