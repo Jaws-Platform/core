@@ -1,0 +1,52 @@
+{
+  "region": "us-east-1",
+  "installation": "example-tooling",
+  "images": {
+    "beacon": "111111111111.dkr.ecr.us-east-1.amazonaws.com/tooling/beacon@sha256:e2fee7f571c28d719fc61e0455ab351d06dc6bbb26c8a2e1fc6ad2df03d737f1",
+    "postgres": "111111111111.dkr.ecr.us-east-1.amazonaws.com/tooling/postgres@sha256:5cf85d721d4131440cb4c64f52d3b98103e884c6e5499d637c93014b50c7491b",
+    "worker": "111111111111.dkr.ecr.us-east-1.amazonaws.com/tooling/worker@sha256:7eeeca76fbbb23bb2ba36f9b2b14831d331592c0ceadca558c316997036d0249"
+  },
+  "network": {
+    "vpc_id": "vpc-0123456789abcdef0",
+    "subnets": ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"],
+    "egress_security_group": "sg-0123456789abcdef0",
+    "api_endpoint": "vpce-0123456789abcdef0",
+    "discovery_namespace_id": "ns-0123456789abcdef0",
+    "discovery_domain": "tooling.example.internal"
+  },
+  "storage": {
+    "filesystem_arn": "arn:aws:s3files:us-east-1:111111111111:file-system/fs-0123456789abcdef0",
+    "access_point_arn": "arn:aws:s3files:us-east-1:111111111111:file-system/fs-0123456789abcdef0/access-point/fsap-0123456789abcdef0",
+    "postgres_system_id": "6821965899582659734",
+    "linked_bucket": "example-tooling-live",
+    "fence_bucket": "example-tooling-fence",
+    "backup_bucket": "example-tooling-backup"
+  },
+  "secrets": {
+    "database_url_arn": "arn:aws:secretsmanager:us-east-1:111111111111:secret:example-beacon-database-123456",
+    "server_pem_arn": "arn:aws:secretsmanager:us-east-1:111111111111:secret:example-beacon-server-123456",
+    "proxy_secret_arn": "arn:aws:secretsmanager:us-east-1:111111111111:secret:example-beacon-proxy-123456",
+    "proxy_ca_pem": "-----BEGIN CERTIFICATE-----\nEXAMPLE PUBLIC CA PLACEHOLDER\n-----END CERTIFICATE-----\n",
+    "proxy_fingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
+  "proxy_package": {
+    "bucket": "example-tooling-releases",
+    "key": "beacon/v0.2.0/beacon-api-proxy.zip",
+    "version": "exampleVersionId",
+    "sha256_base64": "CVgY9P81Kmd6kHXrKvs3/CchYSk1O9Vw0V00v9/w90I="
+  },
+  "projects": {
+    "forecast": {
+      "operators": {
+        "AROAABCDEFGHIJKLMN12": {
+          "arn": "arn:aws:iam::111111111111:role/example-beacon-operator",
+          "roles": ["reader", "submitter", "canceller"]
+        },
+        "AROAABCDEFGHIJKLMN34": {
+          "arn": "arn:aws:iam::111111111111:role/example-beacon-issuer",
+          "roles": ["issuer"]
+        }
+      }
+    }
+  }
+}

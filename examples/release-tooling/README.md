@@ -1,10 +1,29 @@
 # Prepare Beacon tooling and check service hosts
 
-These examples use the forecast project from the published v0.7.0 contract. Its API goes through dev and prod. Its status service can go directly to prod. Both use the same project worker. The account IDs, host IDs and image digests in this directory are fictional.
+These examples use the forecast project from Core's pinned contract. Its API goes through dev and prod. Its status service can go directly to prod. Both use the same project Worker. The account, host, network, storage, and IAM bindings are fictional. The PostgreSQL example uses the published artifact digests.
 
-Core performs setup checks independently. The automated container release requires customer-installed Beacon on Fargate, durable state in DynamoDB and a Lambda worker per release-enabled project. Beacon coordinates a submitted digest across waits and approvals. The worker verifies authority before acting in each workload account. The controller image will have its own source repository and release cycle. Submission, scheduling, worker execution and host replacement are pending.
+Core validates platform enrollment and prepares Tooling locally. The existing DynamoDB installer uses a Fargate controller and a Lambda Worker per release-enabled project. The paused PostgreSQL installer uses the private Beacon API, paired Beacon and PostgreSQL containers, and a project-scoped status Worker.
 
-## Prepare the Tooling account bundle offline
+## Prepare the paused PostgreSQL bundle offline
+
+Use the PostgreSQL option to prepare a fresh review directory from the exact released module. The example uses fictional bindings and a placeholder public proxy CA for local validation.
+
+```sh
+GOWORK=off make setup
+platform="$(GOWORK=off go list -m -f '{{.Dir}}/examples/platform/platform.hcl' github.com/Jaws-Platform/contract)"
+review_dir="$(mktemp -d)"
+./bin/jaws-core service prepare-tooling --runtime postgresql \
+  --platform "$platform" --operator examples/release-tooling/postgresql-operator.json \
+  --out "$review_dir/tooling"
+```
+
+Core verifies the embedded Tooling v0.2.0 module tree and checks the three image manifest digests and proxy ZIP SHA-256 from the GitHub releases. It takes the account from the platform, checks the image, storage, and secret references against the account and region, and requires bindings for every enrolled container-release project. For an enrolled name prefix, choose an installation name that gives the derived Worker names that prefix. Each project operator is bound by IAM role ARN, `RoleId`, and API permissions. [Tooling release](https://github.com/Jaws-Platform/terraform-aws-release-tooling/releases/tag/v0.2.0) · [Beacon images](https://github.com/Jaws-Platform/beacon/releases/tag/v0.2.0) · [Worker image](https://github.com/Jaws-Platform/worker/releases/tag/v0.2.0)
+
+The private directory contains `tooling-release.json` with the exact pins, `enrollment-review.json`, `tooling.auto.tfvars.json`, the released module files, and `core.tf` with the account guard and encrypted S3 backend with native state locking. ECS desired count is zero. The pinned module sets Worker concurrency to zero and uses the paused API and Worker modes. Preparation runs without loading AWS credentials, copying artifacts or changing cloud resources.
+
+For a customer bundle, use the actual owner-reviewed private network, retained PostgreSQL identity, access point, bucket, secret and IAM bindings. Verify the mirrored manifests in Tooling ECR and the tagged proxy ZIP in versioned S3 at the exact `VersionId`. Supply the protected backend bucket, region, state and lock bindings at initialization. The Tooling module documents bootstrap and the owner-mediated writer grant. Verify the installed IAM path, proxy boundary and recovery before starting a task. [Released PostgreSQL module](https://github.com/Jaws-Platform/terraform-aws-release-tooling/tree/v0.2.0/modules/postgresql)
+
+## Prepare the DynamoDB Tooling bundle offline
 
 From the Core checkout, build the CLI and locate the public forecast platform in its pinned Go module.
 
@@ -33,7 +52,7 @@ For `beacon_image`, use the full digest reference from the Beacon release. The e
 
 The `worker_image` must implement the Lambda runtime interface and use private ECR in the function's region, pinned by digest. With cross-account ECR, authorize the installing principal to read the worker image and configure the source repository to allow both function creation and subsequent image retrieval by Lambda. [Lambda container images](https://docs.aws.amazon.com/lambda/latest/dg/images-create.html)
 
-A real installation needs operator-approved images, private networking with access to the required AWS endpoints, and an existing protected, versioned S3 state bucket. The partial S3 backend enables encryption and lock files. The operator must verify the bucket owner, credentials, bucket, region, key and recovery access before initialization. Keep generated reviews, actual bindings, provider state and plans private. The module's acceptance tests exercise mock plans. The Beacon and release-worker images and permissions for admitted releases still need to ship. [OpenTofu S3 backend](https://opentofu.org/docs/language/settings/backends/s3/)
+A real installation needs operator-approved images, private networking with access to the required AWS endpoints, and an existing protected, versioned S3 state bucket. The partial S3 backend enables encryption and lock files. The operator must verify the bucket owner, credentials, bucket, region, key and recovery access before initialization. Keep generated reviews, actual bindings, provider state and plans private. The module's acceptance tests exercise mock plans. [OpenTofu S3 backend](https://opentofu.org/docs/language/settings/backends/s3/)
 
 ## Observe dedicated workload hosts
 

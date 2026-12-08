@@ -1,0 +1,33 @@
+{
+  "module": {
+    "repository": "Jaws-Platform/terraform-aws-release-tooling",
+    "tag": "v0.2.0",
+    "commit": "35722746b72925e2570b59548d1842f1db6bb8a6",
+    "subdirectory": "modules/postgresql",
+    "sha256": "71a7a1a72e17c2aa7888484781acba8724d5e80395728087afb9b172667754d7"
+  },
+  "images": {
+    "beacon": {
+      "repository": "Jaws-Platform/beacon",
+      "tag": "v0.2.0",
+      "archive": "jaws-beacon-linux-arm64.oci.tar",
+      "manifest_digest": "sha256:e2fee7f571c28d719fc61e0455ab351d06dc6bbb26c8a2e1fc6ad2df03d737f1"
+    },
+    "postgres": {
+      "repository": "Jaws-Platform/beacon",
+      "tag": "v0.2.0",
+      "archive": "jaws-postgres-linux-arm64.oci.tar",
+      "manifest_digest": "sha256:5cf85d721d4131440cb4c64f52d3b98103e884c6e5499d637c93014b50c7491b"
+    },
+    "worker": {
+      "repository": "Jaws-Platform/worker",
+      "tag": "v0.2.0",
+      "archive": "jaws-worker-linux-arm64.oci.tar",
+      "manifest_digest": "sha256:7eeeca76fbbb23bb2ba36f9b2b14831d331592c0ceadca558c316997036d0249"
+    }
+  },
+  "proxy": {
+    "artifact": "beacon-api-proxy.zip",
+    "sha256_base64": "CVgY9P81Kmd6kHXrKvs3/CchYSk1O9Vw0V00v9/w90I="
+  }
+}

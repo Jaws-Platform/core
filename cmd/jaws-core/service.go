@@ -21,7 +21,7 @@ import (
 //go:embed service-operator.schema.json
 var serviceOperatorSchema []byte
 
-const prepareUsage = "usage: jaws-core service prepare-tooling --platform FILE --operator FILE --out NEW_DIR"
+const prepareUsage = "usage: jaws-core service prepare-tooling --platform FILE --operator FILE --out NEW_DIR [--runtime dynamodb|postgresql]"
 
 func runService(args []string, out, stderr io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
@@ -40,6 +40,7 @@ func runService(args []string, out, stderr io.Writer) error {
 	platform := flags.String("platform", "", "platform HCL entry file")
 	operator := flags.String("operator", "", "owner tooling settings JSON")
 	dir := flags.String("out", "", "new private directory for the review and OpenTofu module")
+	runtime := flags.String("runtime", "dynamodb", "Tooling runtime (postgresql prepares a paused installation)")
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -48,6 +49,9 @@ func runService(args []string, out, stderr io.Writer) error {
 	}
 	if *platform == "" || *operator == "" || *dir == "" || flags.NArg() != 0 {
 		return errors.New(prepareUsage)
+	}
+	if *runtime != "dynamodb" && *runtime != "postgresql" {
+		return fmt.Errorf("unsupported Tooling runtime %q", *runtime)
 	}
 	hub, err := config.LoadPlatform(*platform)
 	if err != nil {
@@ -61,6 +65,9 @@ func runService(args []string, out, stderr io.Writer) error {
 	if err := record.Read(*operator, &variables); err != nil {
 		return fmt.Errorf("read tooling operator settings: %w", err)
 	}
+	if *runtime == "postgresql" {
+		return preparePostgreSQLTooling(*dir, variables, review, out)
+	}
 	if err := validateServiceOperator(variables, review.Projects); err != nil {
 		return err
 	}
@@ -73,20 +80,7 @@ func runService(args []string, out, stderr io.Writer) error {
 }
 
 func validateServiceOperator(variables map[string]any, enrolled map[string]config.ReleaseProject) error {
-	resource, err := jsonschema.UnmarshalJSON(bytes.NewReader(serviceOperatorSchema))
-	if err != nil {
-		return err
-	}
-	c := jsonschema.NewCompiler()
-	const name = "service-operator.schema.json"
-	if err := c.AddResource(name, resource); err != nil {
-		return err
-	}
-	schema, err := c.Compile(name)
-	if err != nil {
-		return err
-	}
-	if err := schema.Validate(variables); err != nil {
+	if err := validateToolingSettings("service-operator.schema.json", serviceOperatorSchema, variables); err != nil {
 		return fmt.Errorf("invalid tooling operator settings: %w", err)
 	}
 
@@ -142,4 +136,20 @@ func validateServiceOperator(variables map[string]any, enrolled map[string]confi
 		functions[function] = true
 	}
 	return nil
+}
+
+func validateToolingSettings(name string, definition []byte, variables map[string]any) error {
+	resource, err := jsonschema.UnmarshalJSON(bytes.NewReader(definition))
+	if err != nil {
+		return err
+	}
+	compiler := jsonschema.NewCompiler()
+	if err := compiler.AddResource(name, resource); err != nil {
+		return err
+	}
+	schema, err := compiler.Compile(name)
+	if err != nil {
+		return err
+	}
+	return schema.Validate(variables)
 }
