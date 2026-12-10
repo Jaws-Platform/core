@@ -77,6 +77,10 @@ jaws core preview \
 
 Core reads the example HCL, artifact and inventory. It reports `add` for `assets/site.css`, `overwrite` for `index.html`, and `retain` for `retained/notes.txt` with exit status 0. The release bundles the generic platform and docs project from the pinned contract with the Core preview files. Run `jaws core validate` with the same platform and project paths to review their declared operations.
 
+## Publish a container image from CI
+
+Use the [JAWS publishing action](docs/ci-image-publishing.md) to publish an existing OCI archive into an enrolled ECR repository and submit the verified digest to Beacon. It works with your own build steps and uses the platform’s short-lived publisher credentials.
+
 ### Develop from source
 
 From a clean checkout with Git, Make and Go 1.25 or newer on macOS or Linux, run:

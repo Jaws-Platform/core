@@ -23,6 +23,7 @@ import (
 
 var (
 	beaconLabel        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+	beaconECRSource    = regexp.MustCompile(`^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9]+([._/-][a-z0-9]+)*$`)
 	beaconDigest       = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	beaconOperationID  = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 	beaconLegacyID     = regexp.MustCompile(`^r-[0-9a-f]{64}$`)
@@ -35,6 +36,20 @@ var (
 type beaconOperationInput struct {
 	project, operationID string
 	requestID, digest    string
+	publication          beaconPublication
+}
+
+type beaconPublication struct {
+	SourceRepository string `json:"source_repository"`
+	Deployment       string `json:"deployment"`
+	PolicyRevision   string `json:"policy_revision"`
+	EvidenceDigest   string `json:"evidence_digest,omitempty"`
+}
+
+func (p beaconPublication) valid() bool {
+	return len(p.SourceRepository) <= 350 && beaconECRSource.MatchString(p.SourceRepository) &&
+		beaconLabel.MatchString(p.Deployment) && beaconLabel.MatchString(p.PolicyRevision) &&
+		(p.EvidenceDigest == "" || beaconDigest.MatchString(p.EvidenceDigest))
 }
 
 func beaconOperationCommand(command string, args []string, out, stderr io.Writer) error {
@@ -45,6 +60,10 @@ func beaconOperationCommand(command string, args []string, out, stderr io.Writer
 	if command == "submit" {
 		f.StringVar(&input.requestID, "request-id", "", "stable request ID to reuse when retrying")
 		f.StringVar(&input.digest, "digest", "", "immutable image digest as sha256:HEX")
+		f.StringVar(&input.publication.SourceRepository, "source-repository", "", "owner-bound publishing repository URI")
+		f.StringVar(&input.publication.Deployment, "deployment", "", "enrolled container deployment")
+		f.StringVar(&input.publication.PolicyRevision, "policy-revision", "", "approved CI enrollment revision")
+		f.StringVar(&input.publication.EvidenceDigest, "evidence-digest", "", "SHA-256 of optional build evidence")
 	} else {
 		f.StringVar(&input.operationID, "operation-id", "", "ID returned by jaws beacon submit")
 	}
@@ -100,10 +119,18 @@ func runBeaconOperation(command string, input beaconOperationInput, out io.Write
 		if !beaconLabel.MatchString(input.requestID) || !beaconDigest.MatchString(input.digest) {
 			return errors.New("submit requires --request-id and --digest with 64 lowercase SHA-256 hex digits")
 		}
+		var publication *beaconPublication
+		if input.publication != (beaconPublication{}) {
+			if !input.publication.valid() {
+				return errors.New("CI submission requires a valid --source-repository, --deployment and --policy-revision")
+			}
+			publication = &input.publication
+		}
 		payload, err := json.Marshal(struct {
-			RequestID string `json:"request_id"`
-			Digest    string `json:"digest"`
-		}{RequestID: input.requestID, Digest: input.digest})
+			RequestID   string             `json:"request_id"`
+			Digest      string             `json:"digest"`
+			Publication *beaconPublication `json:"publication,omitempty"`
+		}{RequestID: input.requestID, Digest: input.digest, Publication: publication})
 		if err != nil {
 			return err
 		}
@@ -194,12 +221,13 @@ func writeBeaconOperation(out io.Writer, command string, input beaconOperationIn
 		return fmt.Errorf("Beacon returned HTTP %d", code)
 	}
 	var operation struct {
-		Project     string `json:"project"`
-		OperationID string `json:"operation_id"`
-		RequestID   string `json:"request_id"`
-		Digest      string `json:"digest"`
-		Status      string `json:"status"`
-		ReadOnly    bool   `json:"read_only"`
+		Project     string             `json:"project"`
+		OperationID string             `json:"operation_id"`
+		RequestID   string             `json:"request_id"`
+		Digest      string             `json:"digest"`
+		Status      string             `json:"status"`
+		ReadOnly    bool               `json:"read_only"`
+		Publication *beaconPublication `json:"publication"`
 	}
 	if json.Unmarshal(data, &operation) != nil || operation.Project != input.project ||
 		!validBeaconOperationID(command, operation.OperationID) || !beaconDigest.MatchString(operation.Digest) || operation.Status == "" ||
@@ -209,6 +237,10 @@ func writeBeaconOperation(out io.Writer, command string, input beaconOperationIn
 	if command == "submit" && (input.requestID != operation.RequestID || input.digest != operation.Digest) ||
 		command != "submit" && input.operationID != operation.OperationID {
 		return errors.New("Beacon returned a different operation")
+	}
+	if command == "submit" && input.publication != (beaconPublication{}) &&
+		(operation.Publication == nil || *operation.Publication != input.publication) {
+		return errors.New("Beacon acknowledged different image publication evidence")
 	}
 	if command == "cancel" && (code == http.StatusOK && operation.Status != "cancelled" ||
 		code == http.StatusAccepted && operation.Status != "cancelling") {
