@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 from pathlib import Path
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -66,6 +67,18 @@ class PublishTest(unittest.TestCase):
             return result
 
         with patch.object(publish_image, "invoke", lost), patch.object(
+            publish_image, "observed_digest", side_effect=[None, self.digest]
+        ):
+            publish_image.publish(self.target, "candidate", self.digest, self.archive)
+
+    def test_timed_out_copy_can_have_committed_the_same_digest(self):
+        def timed_out(args, **kwargs):
+            result = self.invoke(args, **kwargs)
+            if "copy" in args:
+                raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+            return result
+
+        with patch.object(publish_image, "invoke", timed_out), patch.object(
             publish_image, "observed_digest", side_effect=[None, self.digest]
         ):
             publish_image.publish(self.target, "candidate", self.digest, self.archive)

@@ -121,7 +121,7 @@ def publish(target, tag, expected, archive):
         try:
             invoke([*skopeo, "copy", "--authfile", authfile, "--all", "--preserve-digests",
                     source, f'docker://{target["repository"]}:{tag}'], timeout=900)
-        except PublishError:
+        except (PublishError, subprocess.TimeoutExpired):
             # A competing retry or a lost response can commit the same artifact.
             require_digest(target, tag, expected)
             return
