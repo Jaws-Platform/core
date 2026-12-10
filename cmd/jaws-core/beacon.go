@@ -21,6 +21,7 @@ const beaconECSStatusUsage = "usage: jaws beacon status --service-arn ARN"
 const beaconUsage = `Usage: jaws beacon <command> [options]
 
   submit --project NAME --request-id ID --digest sha256:HEX
+         [--source-repository URI --deployment NAME --policy-revision REVISION [--evidence-digest sha256:HEX]]
   status --project NAME --operation-id ID
   cancel --project NAME --operation-id ID
   status --service-arn ARN

@@ -85,6 +85,8 @@ jobs:
       - name: Check formatting, modules and vet, run race tests, then exercise the CLI
         if: matrix.go == 'stable'
         run: make check-go review test demo GO_TEST_FLAGS=-race
+      - name: Test the CI image publishing helper
+        run: python3 -B tests/ci_publish_test.py
       - name: Check for reachable Go vulnerabilities
         if: matrix.go == 'stable'
         run: make vulncheck

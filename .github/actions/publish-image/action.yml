@@ -1,0 +1,73 @@
+name: Publish a JAWS container image
+description: Publish an OCI archive by digest and submit the enrolled release to JAWS Beacon.
+inputs:
+  binding:
+    description: JSON from owner-reviewed CI enrollment
+    required: true
+  mode:
+    description: publish-submit, publish, or submit
+    default: publish-submit
+  archive:
+    description: Path to the built OCI archive on the runner
+    required: false
+  tag:
+    description: Stable immutable ECR tag for this build intent
+    required: true
+  digest:
+    description: Expected image or OCI index digest from the build
+    required: true
+  request-id:
+    description: Stable Beacon request ID across retries of this build intent
+    required: false
+  evidence-digest:
+    description: SHA-256 of a project-specific build evidence record
+    required: false
+outputs:
+  image:
+    description: Verified ECR image reference pinned by digest
+    value: ${{ steps.publish.outputs.image }}
+  digest:
+    description: Verified ECR manifest digest
+    value: ${{ steps.publish.outputs.digest }}
+  release-id:
+    description: Stable Beacon release ID for submission modes
+    value: ${{ steps.publish.outputs.release_id }}
+runs:
+  using: composite
+  steps:
+    - name: Read the enrolled publisher binding
+      id: binding
+      shell: bash
+      env:
+        JAWS_CI_BINDING: ${{ inputs.binding }}
+      run: python3 "$GITHUB_ACTION_PATH/publish.py" binding
+    - name: Get short-lived publisher credentials
+      id: aws
+      uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      with:
+        aws-region: ${{ steps.binding.outputs.region }}
+        role-to-assume: ${{ steps.binding.outputs.publisher_role }}
+        allowed-account-ids: ${{ steps.binding.outputs.account }}
+        role-session-name: jaws-ci-${{ github.run_id }}
+        output-credentials: 'true'
+        output-env-credentials: 'false'
+    - name: Publish and verify the immutable image
+      id: publish
+      shell: bash
+      env:
+        AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+        AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
+        JAWS_CI_BINDING: ${{ inputs.binding }}
+        JAWS_CI_MODE: ${{ inputs.mode }}
+        JAWS_CI_ARCHIVE: ${{ inputs.archive }}
+        JAWS_CI_TAG: ${{ inputs.tag }}
+        JAWS_CI_DIGEST: ${{ inputs.digest }}
+        JAWS_CI_REQUEST_ID: ${{ inputs.request-id }}
+        JAWS_CI_EVIDENCE: ${{ inputs.evidence-digest }}
+      run: |
+        args=(--tag="$JAWS_CI_TAG" --digest="$JAWS_CI_DIGEST")
+        if [[ -n "$JAWS_CI_ARCHIVE" ]]; then args+=(--archive="$JAWS_CI_ARCHIVE"); fi
+        if [[ -n "$JAWS_CI_REQUEST_ID" ]]; then args+=(--request-id="$JAWS_CI_REQUEST_ID"); fi
+        if [[ -n "$JAWS_CI_EVIDENCE" ]]; then args+=(--evidence-digest="$JAWS_CI_EVIDENCE"); fi
+        python3 "$GITHUB_ACTION_PATH/publish.py" "$JAWS_CI_MODE" "${args[@]}"
