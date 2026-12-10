@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/Jaws-Platform/core/compare/v0.20.0...v0.21.0) (2026-12-10)
+
+
+### Features
+
+* **cli:** add reusable CI image publishing ([cc019f5](https://github.com/Jaws-Platform/core/commit/cc019f5c38d2b020b2997955046e42ab95c2301f))
+
 ## [0.20.0](https://github.com/Jaws-Platform/core/compare/v0.19.0...v0.20.0) (2026-12-08)
 
 
