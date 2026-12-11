@@ -16,7 +16,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/identitystore v1.50.4
 	github.com/aws/aws-sdk-go-v2/service/organizations v1.63.3
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1
-	github.com/aws/aws-sdk-go-v2/service/ssm v1.84.0
+	github.com/aws/aws-sdk-go-v2/service/ssm v1.84.3
 	github.com/aws/aws-sdk-go-v2/service/ssoadmin v1.53.3
 	github.com/aws/aws-sdk-go-v2/service/sts v1.55.0
 	github.com/aws/smithy-go v1.28.11
