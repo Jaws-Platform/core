@@ -35,6 +35,7 @@ type fakeECS struct {
 	service     ecstypes.Service
 	tasks       []ecstypes.Task
 	registered  int
+	tags        []ecstypes.Tag
 }
 
 func definition(revision int32, beacon, postgres string) *ecstypes.TaskDefinition {
@@ -69,13 +70,16 @@ func (f *fakeECS) DescribeTaskDefinition(_ context.Context, in *ecs.DescribeTask
 	}
 	for _, d := range f.definitions {
 		if aws.ToString(d.TaskDefinitionArn) == name {
-			return &ecs.DescribeTaskDefinitionOutput{TaskDefinition: d, Tags: []ecstypes.Tag{{Key: aws.String("owner"), Value: aws.String("tooling")}}}, nil
+			return &ecs.DescribeTaskDefinitionOutput{TaskDefinition: d, Tags: f.tags}, nil
 		}
 	}
 	return nil, errors.New("unknown task definition")
 }
 
 func (f *fakeECS) RegisterTaskDefinition(_ context.Context, in *ecs.RegisterTaskDefinitionInput, _ ...func(*ecs.Options)) (*ecs.RegisterTaskDefinitionOutput, error) {
+	if in.Tags != nil && len(in.Tags) == 0 {
+		return nil, errors.New("ClientException: Tags can not be empty")
+	}
 	f.registered++
 	created := *f.definitions[0]
 	created.Revision = int32(len(f.definitions) + 1)
@@ -190,6 +194,7 @@ func TestRuntimeRegistersOnlyAnImageChange(t *testing.T) {
 	r, e, _, _ := installed(t)
 	ctx := context.Background()
 	target := map[string]string{"beacon": registry + "tooling/beacon@" + pin("c"), "postgres": registry + "tooling/postgres@" + pin("d")}
+	e.tags = []ecstypes.Tag{} // as ECS describes an untagged definition
 	arn, err := r.Register(ctx, family+"1", target)
 	if err != nil || arn != family+"2" {
 		t.Fatalf("registered %q, %v", arn, err)
