@@ -248,6 +248,18 @@ jaws core contacts preview \
 
 Use a private output directory with mode `0700`. Core creates a new private JSON file with the declarations, selected and current records, and proposed changes. A field change with a null new value proposes a clear. Ownership outcomes distinguish matching records eligible for adoption, JAWS ownership eligible for release while preserving AWS values, and prior ownership that requires a handoff. All outcomes are review proposals. Use `--expect-observation` with the observation hash from an earlier preview to hold on observed contact or placement drift. Keep the binding and preview in the protected owner workspace.
 
+## Review a platform written with expressions
+
+From Contract v0.15.0, the platform entry file and its registry files may define `locals` and use interpolation, `for` expressions, conditionals, operators, indexing and splats. A `dynamic` block generates one labeled block per element of a list or map, and each generated block is checked like a written one. Core evaluates them first, then applies the schema and every cross-registry check to the result. Project declarations, block labels, `contract_version` and `registries` stay literal, and function calls are rejected. Core derives the policy revision from the evaluated values, so a refactor that produces the same values keeps its revision. [Contract guide](https://github.com/Jaws-Platform/contract/blob/main/docs/platform.md#share-values-with-locals-and-expressions)
+
+Print the evaluated platform to review what a change to a local actually changes. Compare the output before and after a refactor; identical output means identical policy.
+
+```sh
+./bin/jaws-core validate --platform platform/platform.hcl --print
+```
+
+Core writes the normalized declaration as JSON with sorted keys and exits with status 0, or reports the first rejected expression as `file:line: field: message` with status 2. A schema error on a computed field also shows the value the expression produced.
+
 ## Preview the stage-account upgrade
 
 Before upgrading a v0.5.0 or v0.6.0 installation to named operations, run this Core build against a private copy of the existing platform checkout and a project declaration. The platform entry file loads its registries, so a review of one project checks bindings across every enrollment. This command reads local HCL. Keep its output with the platform owner because it identifies projects and physical AWS accounts.

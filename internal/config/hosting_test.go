@@ -32,7 +32,7 @@ func TestManagedHostingGrants(t *testing.T) {
 		{name: "owner environment mismatch", old: `    environment    = "prod"`, new: `    environment    = "dev"`, denial: "owner hosting binding"},
 		{name: "direct origin bypass", projectOld: `uses        = "public-static-site"`, projectNew: `uses        = "site-bucket"`, denial: ".infrastructure does not grant"},
 		{name: "owner fields stay protected", projectOld: `environment = "prod"`, projectNew: "environment = \"prod\"\n  distribution_id = \"ABC\"", denial: "distribution_id"},
-		{name: "mixed versions", projectOld: "0.14.0", projectNew: "0.13.0", denial: "same Contract version"},
+		{name: "mixed versions", projectOld: "0.15.0", projectNew: "0.14.0", denial: "same Contract version"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

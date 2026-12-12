@@ -2,10 +2,10 @@
 
 An enrolled project requests a site and its dedicated S3 origin with one resource. The
 existing `publish` deployment still takes the built directory. Provisioning can finish
-with an empty origin. Use the complete owner and project example in Contract v0.14.0.
+with an empty origin. Use the complete owner and project example in Contract v0.15.0.
 
 ```hcl
-contract_version = "0.14.0"
+contract_version = "0.15.0"
 project          = "docs"
 
 resource "web" {
@@ -20,9 +20,9 @@ deployment "publish" {
 
 ## Upgrade and enroll
 
-1. Select a Core release that pins Contract v0.14.0. Core accepts matching v0.11.0,
-   v0.12.0 and v0.13.0 files during the transition. At v0.14.0, each account bound to an
-   environment declares that environment in the account registry.
+1. Select a Core release that pins Contract v0.15.0. Core accepts matching v0.11.0,
+   v0.12.0, v0.13.0 and v0.14.0 files during the transition. From v0.14.0, each account
+   bound to an environment declares that environment in the account registry.
 2. In a protected copy, upgrade both HCL headers and rename owner `resource_grants` to
    `infrastructure_grants`. Preserve the current grant values and operator files. The new
    version alone does not enroll managed hosting or change existing destinations.
