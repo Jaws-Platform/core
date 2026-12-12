@@ -55,6 +55,39 @@ func (p *Platform) stageAccountConflicts() error {
 	return errors.Join(findings...)
 }
 
+// From Contract 0.14.0, each account declares the one environment it serves.
+// Every binding, including unselected application environments, must use it.
+func (p *Platform) accountEnvironmentMismatches() error {
+	if version, _ := p.data["contract_version"].(string); slices.Contains([]string{"0.11.0", "0.12.0", "0.13.0"}, version) {
+		return nil
+	}
+	var findings []error
+	check := func(kind, name string, envs map[string]string) {
+		for _, stage := range slices.Sorted(maps.Keys(envs)) {
+			alias := envs[stage]
+			account, ok := p.Accounts[alias]
+			if !ok || account.Environment == stage {
+				continue
+			}
+			field := fmt.Sprintf("%s.%s.environments.%s", kind, name, stage)
+			if account.Environment == "" {
+				findings = append(findings, p.problem(field, "account %q declares no environment; set environment = %q on the account to bind it", alias, stage))
+			} else {
+				findings = append(findings, p.problem(field, "account %q serves environment %q, not %q", alias, account.Environment, stage))
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Applications)) {
+		check("application", name, p.Applications[name].Environments)
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Projects)) {
+		if p.Projects[name].Application == "" {
+			check("project", name, p.Projects[name].Environments)
+		}
+	}
+	return errors.Join(findings...)
+}
+
 // A legacy review can run with a schema that accepts arbitrary route
 // labels. Preview the upgrade there; the new schema enforces the actual route.
 func (p *Platform) legacyStageFindings() error {

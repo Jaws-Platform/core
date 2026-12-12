@@ -157,6 +157,9 @@ func loadPlatform(path string, warn func(error)) (*Platform, error) {
 		if err := p.stageAccountConflicts(); err != nil {
 			return nil, err
 		}
+		if err := p.accountEnvironmentMismatches(); err != nil {
+			return nil, err
+		}
 		if err := p.resolveApplications(); err != nil {
 			return nil, err
 		}

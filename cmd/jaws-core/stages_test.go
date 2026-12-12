@@ -70,9 +70,18 @@ deployment "release" {
   inputs = {}
 }
 `
-	platform := version + "\n" + `account "development" { aws_account_id = "111111111111" }
-account "staging" { aws_account_id = "222222222222" }
-account "production" { aws_account_id = "333333333333" }
+	platform := version + "\n" + `account "development" {
+  aws_account_id = "111111111111"
+  environment = "dev"
+}
+account "staging" {
+  aws_account_id = "222222222222"
+  environment = "stage"
+}
+account "production" {
+  aws_account_id = "333333333333"
+  environment = "prod"
+}
 pipeline "ship" {
   workload = "container-service"
   project_inputs = []

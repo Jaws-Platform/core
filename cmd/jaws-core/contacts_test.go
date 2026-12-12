@@ -53,6 +53,7 @@ account "owner" {
 }
 account "dev" {
   aws_account_id = "222222222222"
+  environment = "dev"
 }
 application "research" {
   region = "us-west-2"
@@ -60,6 +61,7 @@ application "research" {
 }
 account "prod" {
   aws_account_id = "333333333333"
+  environment = "prod"
   unmanaged_contacts = ["operations"]
   contacts = { billing = {
     name = "Production Billing"
