@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/Jaws-Platform/core/compare/v0.23.0...v0.24.0) (2026-12-12)
+
+
+### Features
+
+* **contract:** resolve application placements and enforce reviewed workload boundaries ([cf921f8](https://github.com/Jaws-Platform/core/commit/cf921f8167df5c6992c3fc39f172975116732a93))
+
 ## [0.23.0](https://github.com/Jaws-Platform/core/compare/v0.22.0...v0.23.0) (2026-12-12)
 
 
