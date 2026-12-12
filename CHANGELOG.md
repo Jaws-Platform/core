@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.22.0](https://github.com/Jaws-Platform/core/compare/v0.21.0...v0.22.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* **contract:** reject environment bindings that differ from the account environment ([#66](https://github.com/Jaws-Platform/core/issues/66))
+
+### Features
+
+* **contract:** reject environment bindings that differ from the account environment ([#66](https://github.com/Jaws-Platform/core/issues/66)) ([05368b7](https://github.com/Jaws-Platform/core/commit/05368b798ac0ada2601b5a4842d0f1c4a7a5081d))
+
 ## [0.21.0](https://github.com/Jaws-Platform/core/compare/v0.20.0...v0.21.0) (2026-12-10)
 
 
