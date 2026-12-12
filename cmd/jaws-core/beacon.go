@@ -25,6 +25,8 @@ const beaconUsage = `Usage: jaws beacon <command> [options]
   status --project NAME --operation-id ID
   cancel --project NAME --operation-id ID
   status --service-arn ARN
+  upgrade preview --service-arn ARN --plan NEW_FILE [--release TAG]
+  upgrade apply --plan FILE --plan-sha256 DIGEST
 
 Set JAWS_BEACON_URL to the private API stage URL and use an authorized AWS role.
 The local fixture also accepts a loopback URL and JAWS_BEACON_TOKEN.`
@@ -44,6 +46,8 @@ func runBeacon(args []string, out, stderr io.Writer, describe func(context.Conte
 		return 0
 	case "status":
 		err = beaconStatus(args[1:], out, stderr, describe)
+	case "upgrade":
+		err = beaconUpgrade(context.Background(), args[1:], out, stderr, openBeaconUpgrade())
 	case "submit", "cancel":
 		err = beaconOperationCommand(args[0], args[1:], out, stderr)
 	default:
