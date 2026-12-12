@@ -13,8 +13,9 @@ type WorkforcePolicy struct {
 }
 
 type WorkforceAccount struct {
-	ID     string                 `json:"aws_account_id"`
-	Access map[string]AccessGrant `json:"access"`
+	ID          string                 `json:"aws_account_id"`
+	Environment string                 `json:"environment"`
+	Access      map[string]AccessGrant `json:"access"`
 }
 
 type WorkforceScope struct {

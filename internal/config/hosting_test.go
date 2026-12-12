@@ -29,10 +29,10 @@ func TestManagedHostingGrants(t *testing.T) {
 		{name: "unapproved origin", old: `"s3-bucket" = {`, new: `"static-other" = {`, denial: "must be one of"},
 		{name: "missing origin grant", old: `dependencies         = { "public-static-site" = ["site-bucket"] }`, new: `dependencies         = { "public-static-site" = ["private-bucket"] }`, denial: "s3-bucket"},
 		{name: "origin label", old: `allowed_names        = ["web"]`, new: `allowed_names        = ["elsewhere"]`, denial: "allowed_names"},
-		{name: "owner environment mismatch", old: `environment    = "prod"`, new: `environment    = "dev"`, denial: "owner hosting binding"},
+		{name: "owner environment mismatch", old: `    environment    = "prod"`, new: `    environment    = "dev"`, denial: "owner hosting binding"},
 		{name: "direct origin bypass", projectOld: `uses        = "public-static-site"`, projectNew: `uses        = "site-bucket"`, denial: ".infrastructure does not grant"},
 		{name: "owner fields stay protected", projectOld: `environment = "prod"`, projectNew: "environment = \"prod\"\n  distribution_id = \"ABC\"", denial: "distribution_id"},
-		{name: "mixed versions", projectOld: "0.13.0", projectNew: "0.12.0", denial: "same Contract version"},
+		{name: "mixed versions", projectOld: "0.14.0", projectNew: "0.13.0", denial: "same Contract version"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

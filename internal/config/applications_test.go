@@ -166,3 +166,31 @@ func TestInvalidApplicationBindings(t *testing.T) {
 		})
 	}
 }
+
+func TestAccountEnvironmentBinding(t *testing.T) {
+	dir := applicationFixture(t)
+	_, err := LoadPlatform(filepath.Join(dir, "..", "rejected", "account-environment.hcl"))
+	for _, want := range []string{
+		`application.research.environments.prod: account "development" serves environment "dev", not "prod"`,
+		`application.research.environments.dev: account "shared" declares no environment`,
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want denial containing %q, got %v", want, err)
+		}
+	}
+
+	// Unselected application environments are checked too. Tooling serves none.
+	changeRegistry(t, dir, "applications", `environments = { prod = "production" }`, `environments = { prod = "tooling" }`)
+	if _, err := LoadPlatform(filepath.Join(dir, "platform.hcl")); err == nil ||
+		!strings.Contains(err.Error(), `application.analytics.environments.prod: account "tooling" declares no environment`) {
+		t.Fatalf("unselected binding accepted: %v", err)
+	}
+
+	// Standalone projects bind accounts directly and obey the same rule.
+	dir = applicationFixture(t)
+	changeRegistry(t, dir, "projects", "application = \"research\"\n  targets     = [\"dev\"]", `environments = { dev = "tooling" }`)
+	if _, err := LoadPlatform(filepath.Join(dir, "platform.hcl")); err == nil ||
+		!strings.Contains(err.Error(), `project.models.environments.dev: account "tooling" declares no environment`) {
+		t.Fatalf("standalone binding accepted: %v", err)
+	}
+}

@@ -313,7 +313,7 @@ func (d *declaration) validate(typ string) error {
 	version, _ := d.data["contract_version"].(string)
 	schemas, err := contract.SchemasFor(version)
 	if err != nil {
-		return d.problem("contract_version", "unsupported Contract version %q; use 0.11.0, 0.12.0 or 0.13.0", version)
+		return d.problem("contract_version", "unsupported Contract version %q; use 0.11.0, 0.12.0, 0.13.0 or 0.14.0", version)
 	}
 	file, err := schemas.Open(name)
 	if err != nil {
