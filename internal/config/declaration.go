@@ -386,7 +386,7 @@ func readDeclaration(path, typ string) (*declaration, error) {
 	}
 	if expressionsAllowed(version) {
 		var symbols map[string]cty.Value
-		if version == applicationVersion {
+		if typedVersion(version) {
 			symbols, err = referenceSymbols(files)
 			if err != nil {
 				return nil, err
@@ -417,7 +417,7 @@ func (d *declaration) validate(typ string) error {
 	version, _ := d.data["contract_version"].(string)
 	schemas, err := contract.SchemasFor(version)
 	if err != nil {
-		return d.problem("contract_version", "unsupported Contract version %q; use 0.11.0, 0.12.0, 0.13.0, 0.14.0, 0.15.0 or 0.16.0", version)
+		return d.problem("contract_version", "unsupported Contract version %q; use 0.11.0 through 0.17.0", version)
 	}
 	file, err := schemas.Open(name)
 	if err != nil {

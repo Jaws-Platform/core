@@ -166,6 +166,13 @@ Use `jaws core hosting` to provision a private S3 origin and its public CloudFro
 publishing. An owner can also adopt compatible live hosting with a zero-change handoff.
 [Setup, provisioning and migration](docs/managed-static-sites.md)
 
+### Image repositories and publishing
+
+Use `jaws core image` to create a project's private or public ECR repositories and the role its
+GitHub workflow assumes to push to them. A project declares the repositories as resources and
+names them in a `publish-image` job.
+[Declarations, provisioning and permissions](docs/image-repositories.md)
+
 ### Upgrade to Contract v0.11.0
 
 Keep the previous Core binary, declarations, operator bindings and reviewed plans together for recovery. In a separate copy, update both version headers to `0.11.0` and migrate the owner registries, filenames, block names and grants together.

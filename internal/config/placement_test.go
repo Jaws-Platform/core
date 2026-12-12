@@ -154,7 +154,7 @@ func TestCustomAndSharedContracts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if review.ContractVersion != applicationVersion {
+		if review.ContractVersion != "0.17.0" {
 			t.Fatal("missing version")
 		}
 		if suite == "shared" {

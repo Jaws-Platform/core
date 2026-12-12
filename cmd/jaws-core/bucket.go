@@ -39,6 +39,7 @@ type bucketOperator struct {
 	OwnerKey       string                              `json:"owner_public_key"`
 	Targets        map[string]map[string]bucketTarget  `json:"targets"`
 	HostingTargets map[string]map[string]hostingTarget `json:"hosting_targets,omitempty"`
+	ImageTargets   map[string]map[string]imageTarget   `json:"image_targets,omitempty"`
 }
 
 type bucketTarget struct {

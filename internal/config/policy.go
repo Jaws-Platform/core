@@ -49,6 +49,7 @@ type siteHosting struct {
 
 type offering struct {
 	Kind       string
+	Visibility string
 	Origin     json.RawMessage
 	SiteOrigin bool `json:"site_origin"`
 }
@@ -86,6 +87,7 @@ type gate struct {
 
 type pipeline struct {
 	Workload, Profile, Evaluation string
+	GithubEnvironment             string   `json:"github_environment"`
 	Inputs                        []string `json:"project_inputs"`
 	Profiles                      []string `json:"allowed_profiles"`
 	Paths                         []string `json:"allowed_paths"`
@@ -269,7 +271,15 @@ func (p *Platform) loadProject(d *declaration, repo string) (*Project, error) {
 		return nil, proj.problem("project", "repository URL must match the enrolled URL %q exactly", entry.Repository)
 	}
 	for _, name := range slices.Sorted(maps.Keys(proj.Resource)) {
-		if p.Offerings[proj.Resource[name].Uses].Kind == "static-site" {
+		kind := p.Offerings[proj.Resource[name].Uses].Kind
+		if kind != ImageRepositoryKind && proj.Resource[name].KeepImages != nil {
+			return nil, proj.problem("resource."+name+".keep_images", "only an image repository takes keep_images")
+		}
+		if kind == ImageRepositoryKind {
+			if _, err := p.ResolveImageRepository(proj, name); err != nil {
+				return nil, err
+			}
+		} else if kind == "static-site" {
 			if _, err := p.ResolveHosting(proj, name); err != nil {
 				return nil, err
 			}
@@ -317,6 +327,11 @@ func (p *Platform) loadProject(d *declaration, repo string) (*Project, error) {
 				if err := pipe.checkInput(key, val); err != nil {
 					return nil, proj.problem(where, "%v", err)
 				}
+				if pipe.Workload == "publish-image" {
+					if _, err := p.publishTargets(proj, where, val); err != nil {
+						return nil, err
+					}
+				}
 			}
 		}
 	}
@@ -325,6 +340,9 @@ func (p *Platform) loadProject(d *declaration, repo string) (*Project, error) {
 
 func (p pipeline) checkInput(key string, value any) error {
 	var selected []string
+	if key == "repository" {
+		return nil // resolved against the project's own declarations
+	}
 	if key == "paths" || key == "reads" {
 		list, ok := value.([]any)
 		if !ok || len(list) == 0 {

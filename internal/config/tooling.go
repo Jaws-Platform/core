@@ -48,7 +48,7 @@ func (p *Platform) ToolingEnrollment() (ToolingReview, error) {
 		ToolingAccount: account.ID, Projects: make(map[string]ReleaseProject),
 	}
 	if p.typed {
-		review.ContractVersion = applicationVersion
+		review.ContractVersion, _ = p.data["contract_version"].(string)
 		for _, a := range p.Accounts {
 			if a.Kind != "workload" {
 				review.RestrictedAccounts = append(review.RestrictedAccounts, a.ID)

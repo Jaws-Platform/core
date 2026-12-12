@@ -121,10 +121,16 @@ func (e *Engine) connect(ctx context.Context, i Intent) (clients, error) {
 }
 
 func (e *Engine) connectWithConfig(ctx context.Context, i Intent, cfg aws.Config) (clients, error) {
-	c := clients{tooling: cfg}
 	if err := e.validate(i); err != nil {
-		return c, err
+		return clients{tooling: cfg}, err
 	}
+	return e.session(ctx, i, cfg)
+}
+
+// session proves the caller is the tooling account and the provisioning role
+// lands in the target account. The caller has validated the intent.
+func (e *Engine) session(ctx context.Context, i Intent, cfg aws.Config) (clients, error) {
+	c := clients{tooling: cfg}
 	svc := sts.NewFromConfig(c.tooling)
 	caller, err := svc.GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	if err != nil {

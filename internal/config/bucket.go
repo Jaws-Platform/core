@@ -9,6 +9,7 @@ import (
 type Resource struct {
 	Uses, Environment string
 	Origin            *OriginReference
+	KeepImages        *int `json:"keep_images"`
 }
 
 type OriginReference struct {
