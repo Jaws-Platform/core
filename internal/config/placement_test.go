@@ -109,6 +109,33 @@ func TestGeneratedPlacement(t *testing.T) {
 	}
 }
 
+// An owner with no tooling account runs tooling in a workload account, which
+// stays an application destination.
+func TestToolingInWorkloadAccount(t *testing.T) {
+	single := strings.Replace(generatedInventory, `tooling_account = "tools"`, `tooling_account = "next"`, 1)
+	if _, err := readPlacement(t, single); err == nil || !strings.Contains(err.Error(), `account "tools" is registered for tooling`) {
+		t.Fatalf("workload tooling beside a tooling account: %v", err)
+	}
+	single = strings.Replace(single, `   tools = { id = "111111111111", environment = environment.automation }`, "", 1)
+	p, err := readPlacement(t, single)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Accounts[p.Tooling].ID != "333333333333" {
+		t.Fatal("tooling account not selected")
+	}
+	if err := p.CheckDestination("333333333333", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.CheckDestination("444444444444", ""); err == nil {
+		t.Fatal("accepted the management account as a destination")
+	}
+	root := strings.Replace(single, `tooling_account = "next"`, `tooling_account = "root"`, 1)
+	if _, err := readPlacement(t, root); err == nil || !strings.Contains(err.Error(), "kind tooling or workload") {
+		t.Fatalf("management tooling: %v", err)
+	}
+}
+
 func TestInvalidGeneratedPlacement(t *testing.T) {
 	for _, tc := range []struct{ before, after, reason string }{
 		{"environment = environment.admin", "environment = null", "environment"},

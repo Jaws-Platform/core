@@ -97,6 +97,8 @@ jaws core image preview $common --job publish --plan publisher.json
 jaws core image apply   $common --job publish --plan publisher.json --binding-out publisher-binding.json
 ```
 
+An owner with a single account can name that workload account as `tooling_account`, when the platform registers no account of kind `tooling`. The state bucket, the ledger table, the executor and `provision_role` are then all in the account that holds the repositories.
+
 Apply every repository a job names before its publisher. Where the grant requires approval, sign the digest from `jaws core image digest --plan FILE` with the protected approval key and pass `--signature`.
 
 The repository binding has the repository `uri` and its `registry`. The publisher binding has the role `arn`. Neither is secret. In the project repository, store the role ARN and registry as Actions variables. Run the job in the trusted GitHub environment, then log in and push:

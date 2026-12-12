@@ -127,8 +127,8 @@ func (p *Platform) readApplications() error {
 		a.Kind = e.Kind
 		p.Accounts[alias] = a
 	}
-	if p.Tooling != "" && p.Accounts[p.Tooling].Kind != "tooling" {
-		return p.problem("tooling_account", "%q must select a registered account of kind tooling", p.Tooling)
+	if err := p.checkTooling(); err != nil {
+		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(input.Applications)) {
 		src := input.Applications[name]
@@ -232,7 +232,26 @@ func (p *Platform) workload(field, env string) error {
 	return nil
 }
 
+// checkTooling keeps tooling in an account of kind tooling. An owner that
+// registers no such account can run tooling in one of its workload accounts.
+func (p *Platform) checkTooling() error {
+	kind := p.Accounts[p.Tooling].Kind
+	if p.Tooling == "" || kind == "tooling" {
+		return nil
+	}
+	if kind != "workload" {
+		return p.problem("tooling_account", "%q must select a registered account of kind tooling or workload", p.Tooling)
+	}
+	for _, alias := range slices.Sorted(maps.Keys(p.Accounts)) {
+		if p.Accounts[alias].Kind == "tooling" {
+			return p.problem("tooling_account", "%q is a workload account, but account %q is registered for tooling", p.Tooling, alias)
+		}
+	}
+	return nil
+}
+
 // CheckDestination also covers protected operator bindings that bypass aliases.
+// A registered tooling or management account is never a destination.
 // A management ID is supplied only by an independently verified binding.
 func (p *Platform) CheckDestination(id, management string) error {
 	if !p.typed {
@@ -245,7 +264,7 @@ func (p *Platform) CheckDestination(id, management string) error {
 		return err
 	}
 	alias := p.AccountByID[id]
-	if !physicalID.MatchString(id) || id == management || id == p.managementID || id == p.Accounts[p.Tooling].ID || alias != "" && p.Accounts[alias].Kind != "workload" {
+	if !physicalID.MatchString(id) || id == management || id == p.managementID || alias != "" && p.Accounts[alias].Kind != "workload" {
 		return p.problem("account."+alias, "protected AWS destination is ineligible for application workloads")
 	}
 	return nil
