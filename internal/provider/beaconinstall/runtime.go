@@ -297,6 +297,9 @@ func (r *Runtime) Register(ctx context.Context, source string, target map[string
 		return "", err
 	}
 	want := registration(out.TaskDefinition, out.Tags)
+	if len(want.Tags) == 0 {
+		want.Tags = nil // ECS rejects an empty tag list
+	}
 	want.ContainerDefinitions = slices.Clone(want.ContainerDefinitions)
 	for i, c := range want.ContainerDefinitions {
 		want.ContainerDefinitions[i].Image = aws.String(target[aws.ToString(c.Name)])
