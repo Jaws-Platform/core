@@ -62,6 +62,10 @@ func (p *Platform) checkPipeline(field string, binding operationBinding, entry p
 		return p.problem(field+".service", "only a container-service deployment takes a service target")
 	}
 	switch pipe.Workload {
+	case "publish-image":
+		if _, ok := entry.Grants[ImageRepositoryKind]; !ok {
+			return p.problem(field, "%s requires an %s grant on this enrollment", binding.Pipeline, ImageRepositoryKind)
+		}
 	case "site-publish", "private-site":
 		if entry.Site == "" {
 			return p.problem(field, "%s requires a site", binding.Pipeline)
