@@ -203,6 +203,93 @@ func TestExpressionDenials(t *testing.T) {
 	}
 }
 
+// Generated blocks are the same declaration as the blocks they replace.
+func TestDynamicBlocksMatchWrittenBlocks(t *testing.T) {
+	written := with(literalRegistries, "registries/accounts.hcl", `account "tooling" {
+  aws_account_id = "111111111111"
+}
+
+account "production" {
+  aws_account_id = "333333333333"
+  environment    = "prod"
+
+  access "read_only" {
+    users = ["reviewer@example.org"]
+  }
+}
+`)
+	generated := with(literalRegistries, "registries/accounts.hcl", `locals {
+  accounts = [
+    { name = "tooling", id = "111111111111", environment = null, access = {} },
+    { name = "production", id = "333333333333", environment = "prod", access = { read_only = ["reviewer@example.org"] } },
+  ]
+}
+
+dynamic "account" {
+  for_each = local.accounts
+  iterator = each
+  labels   = [each.value.name]
+
+  content {
+    aws_account_id = each.value.id
+    environment    = each.value.environment
+
+    dynamic "access" {
+      for_each = each.value.access
+      labels   = [access.key]
+
+      content {
+        users = access.value
+      }
+    }
+  }
+}
+`)
+	a, err := LoadPlatform(writePlatform(t, written))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadPlatform(writePlatform(t, generated))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.revision == "" || a.revision != b.revision {
+		x, _ := a.Normalized()
+		y, _ := b.Normalized()
+		t.Fatalf("generated blocks differ from written blocks:\n%s\n%s", x, y)
+	}
+}
+
+func TestDynamicBlockDenials(t *testing.T) {
+	block := func(body string) string {
+		return "dynamic \"account\" {\n" + body + "\n}\n"
+	}
+	const content = "  content {\n    aws_account_id = account.value\n  }"
+	const each = "  for_each = { tooling = \"111111111111\" }\n"
+	cases := []struct{ name, source, want string }{
+		{"missing labels", block(each + content), "for_each and labels are required"},
+		{"missing content", block(each + "  labels = [account.key]"), "expected exactly one content block"},
+		{"unexpected attribute", block(each + "  labels = [account.key]\n  count = 1\n" + content), "unexpected count"},
+		{"null for_each", block("  for_each = null\n  labels = [account.key]\n" + content), "for_each must be a list, set, map or object"},
+		{"non-string label", block(each + "  labels = [1]\n" + content), "labels must be a list of one string"},
+		{"iterator expression", block(each + "  iterator = \"x\"\n  labels = [account.key]\n" + content), "iterator must be a single name"},
+		{"iterator named local", block(each + "  iterator = local\n  labels = [local.key]\n" + content), "iterator local is already in use"},
+		{"iterator out of scope", block(each+"  labels = [account.key]\n"+content) + "account \"other\" {\n  aws_account_id = account.value\n}\n", "only local values can be referenced; found account"},
+		{"nested iterator reuse", block(each + "  labels = [account.key]\n  content {\n    aws_account_id = account.value\n    dynamic \"access\" {\n      for_each = [\"read_only\"]\n      iterator = account\n      labels = [account.value]\n      content {}\n    }\n  }"), "iterator account is already in use"},
+		{"schema error in a generated block", block("  for_each = { tooling = \"123\" }\n  labels = [account.key]\n" + content), `accounts.hcl:5: account.tooling.aws_account_id:`},
+		{"generated label is checked", block("  for_each = { \"bad label\" = \"111111111111\" }\n  labels = [account.key]\n" + content), "'not' failed"},
+		{"wrong registry", "dynamic \"site\" {\n  for_each = [\"docs2\"]\n  labels = [site.value]\n  content {\n    url = \"https://docs2.example.com/\"\n  }\n}\n", "accounts accepts only account blocks"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := LoadPlatform(writePlatform(t, with(literalRegistries, "registries/accounts.hcl", c.source)))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("expected %q, got %v", c.want, err)
+			}
+		})
+	}
+}
+
 func TestExpressionsRequireTheirContractVersion(t *testing.T) {
 	for version, allowed := range map[string]bool{"0.11.0": false, "0.14.0": false, "0.15.0": true, "0.16.0": true, "1.0.0": true, "": false, "0.15": false} {
 		if expressionsAllowed(version) != allowed {

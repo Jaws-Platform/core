@@ -250,7 +250,7 @@ Use a private output directory with mode `0700`. Core creates a new private JSON
 
 ## Review a platform written with expressions
 
-From Contract v0.15.0, the platform entry file and its registry files may define `locals` and use interpolation, `for` expressions, conditionals, operators, indexing and splats. Core evaluates them first, then applies the schema and every cross-registry check to the result. Project declarations, block labels, `contract_version` and `registries` stay literal, and function calls are rejected. Core derives the policy revision from the evaluated values, so a refactor that produces the same values keeps its revision. [Contract guide](https://github.com/Jaws-Platform/contract/blob/main/docs/platform.md#share-values-with-locals-and-expressions)
+From Contract v0.15.0, the platform entry file and its registry files may define `locals` and use interpolation, `for` expressions, conditionals, operators, indexing and splats. A `dynamic` block generates one labeled block per element of a list or map, and each generated block is checked like a written one. Core evaluates them first, then applies the schema and every cross-registry check to the result. Project declarations, block labels, `contract_version` and `registries` stay literal, and function calls are rejected. Core derives the policy revision from the evaluated values, so a refactor that produces the same values keeps its revision. [Contract guide](https://github.com/Jaws-Platform/contract/blob/main/docs/platform.md#share-values-with-locals-and-expressions)
 
 Print the evaluated platform to review what a change to a local actually changes. Compare the output before and after a refactor; identical output means identical policy.
 

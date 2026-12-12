@@ -1,5 +1,5 @@
-github.com/Jaws-Platform/contract v0.14.1-0.20261212011815-01376d8cd508 h1:GbocBL3hH33oiPapc4JxTxlwD7a2izTd87zsGrFCOu0=
-github.com/Jaws-Platform/contract v0.14.1-0.20261212011815-01376d8cd508/go.mod h1:Qp2BHtuLfmbWu9YaOMFIp3Buwl3mUE6oF8OL4smKmLQ=
+github.com/Jaws-Platform/contract v0.14.1-0.20261212013354-1f6f4d323de7 h1:q/iM4QWCneWlfGZiKNSqb+ZG+8m2KsKBguEQ5y6rMnk=
+github.com/Jaws-Platform/contract v0.14.1-0.20261212013354-1f6f4d323de7/go.mod h1:Qp2BHtuLfmbWu9YaOMFIp3Buwl3mUE6oF8OL4smKmLQ=
 github.com/agext/levenshtein v1.2.1 h1:QmvMAjj2aEICytGiWzmxoE0x2KZvE0fvmqMOfy2tjT8=
 github.com/agext/levenshtein v1.2.1/go.mod h1:JEDfjyjHDjOF/1e4FlBE/PkbqA9OfWu2ki2W0IB5558=
 github.com/apparentlymart/go-textseg/v15 v15.0.0 h1:uYvfpb3DyLSCGWnctWKGj857c6ew1u1fNQOlOtuGxQY=

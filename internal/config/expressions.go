@@ -144,7 +144,7 @@ func evaluateLocals(files []*declaration) (*hcl.EvalContext, error) {
 
 // checkExpression rejects function calls and references to anything other
 // than a defined local value. It returns the referenced local names, sorted.
-func checkExpression(expr hclsyntax.Expression, field string, defined func(string) bool) ([]string, error) {
+func checkExpression(expr hclsyntax.Expression, field string, defined func(string) bool, iterators ...string) ([]string, error) {
 	var err error
 	hclsyntax.VisitAll(expr, func(node hclsyntax.Node) hcl.Diagnostics {
 		if err != nil {
@@ -174,6 +174,9 @@ func checkExpression(expr hclsyntax.Expression, field string, defined func(strin
 	}
 	refs := map[string]bool{}
 	for _, tr := range expr.Variables() {
+		if slices.Contains(iterators, tr.RootName()) {
+			continue
+		}
 		if tr.RootName() != "local" {
 			return nil, rangeProblem(tr.SourceRange(), field, "only local values can be referenced; found %s", tr.RootName())
 		}
@@ -212,14 +215,9 @@ func diagnosticProblem(diags hcl.Diagnostics, field string) error {
 // value evaluates one attribute and converts it to the shapes literal returns.
 func (d *declaration) value(expr hclsyntax.Expression, field string) (any, error) {
 	d.positions[field] = expr.Range()
-	if _, err := checkExpression(expr, field, func(name string) bool {
-		return d.eval.Variables["local"].Type().HasAttribute(name)
-	}); err != nil {
+	v, err := d.evaluate(expr, field)
+	if err != nil {
 		return nil, err
-	}
-	v, diags := expr.Value(d.eval)
-	if diags.HasErrors() {
-		return nil, diagnosticProblem(diags, field)
 	}
 	if v.IsNull() {
 		return omitted{}, nil
@@ -228,6 +226,116 @@ func (d *declaration) value(expr hclsyntax.Expression, field string) (any, error
 		d.computed[field] = true
 	}
 	return d.normalize(v, field)
+}
+
+func (d *declaration) evaluate(expr hclsyntax.Expression, field string) (cty.Value, error) {
+	locals := d.eval
+	for locals.Parent() != nil {
+		locals = locals.Parent()
+	}
+	if _, err := checkExpression(expr, field, func(name string) bool {
+		return locals.Variables["local"].Type().HasAttribute(name)
+	}, d.iterators...); err != nil {
+		return cty.NilVal, err
+	}
+	v, diags := expr.Value(d.eval)
+	if diags.HasErrors() {
+		return cty.NilVal, diagnosticProblem(diags, field)
+	}
+	if !v.IsWhollyKnown() {
+		return cty.NilVal, rangeProblem(expr.Range(), field, "value is not known")
+	}
+	return v, nil
+}
+
+// dynamic generates one labeled block per element of for_each:
+//
+//	dynamic "account" {
+//	  for_each = local.accounts
+//	  labels   = [account.key]
+//	  content {
+//	    aws_account_id = account.value
+//	  }
+//	}
+//
+// Inside labels and content, the iterator (named after the block type unless
+// iterator sets another name) has key and value. Maps and objects iterate in
+// key order and lists in index order, so the result is deterministic.
+func (d *declaration) dynamic(block *hclsyntax.Block, prefix string, allowed []string, result map[string]any) error {
+	at := func(r hcl.Range, format string, args ...any) error {
+		return rangeProblem(r, fieldPath(prefix, "dynamic"), format, args...)
+	}
+	if d.eval == nil {
+		if d.project {
+			return at(block.TypeRange, "project declarations accept only literal values")
+		}
+		return at(block.TypeRange, "expressions require contract 0.15.0 or later")
+	}
+	if len(block.Labels) != 1 {
+		return at(block.TypeRange, "expected one quoted block type")
+	}
+	name, err := d.quoted(block.LabelRanges[0], fieldPath(prefix, "dynamic"))
+	if err != nil {
+		return err
+	}
+	field := fieldPath(prefix, name)
+	if !slices.Contains(allowed, name) {
+		return at(block.LabelRanges[0], "%s blocks are not supported here", name)
+	}
+	body := block.Body
+	for attr := range body.Attributes {
+		if !slices.Contains([]string{"for_each", "labels", "iterator"}, attr) {
+			return at(body.Attributes[attr].NameRange, "unexpected %s; expected for_each, labels, iterator and one content block", attr)
+		}
+	}
+	if len(body.Blocks) != 1 || body.Blocks[0].Type != "content" || len(body.Blocks[0].Labels) != 0 {
+		return at(block.TypeRange, "expected exactly one content block")
+	}
+	each, labels := body.Attributes["for_each"], body.Attributes["labels"]
+	if each == nil || labels == nil {
+		return at(block.TypeRange, "for_each and labels are required")
+	}
+	iterator := name
+	if attr := body.Attributes["iterator"]; attr != nil {
+		tr, diags := hcl.AbsTraversalForExpr(attr.Expr)
+		if diags.HasErrors() || len(tr) != 1 {
+			return at(attr.Expr.Range(), "iterator must be a single name")
+		}
+		iterator = tr.RootName()
+	}
+	if iterator == "local" || slices.Contains(d.iterators, iterator) {
+		return at(block.TypeRange, "iterator %s is already in use; set iterator to another name", iterator)
+	}
+	collection, err := d.evaluate(each.Expr, field+".for_each")
+	if err != nil {
+		return err
+	}
+	if collection.IsNull() || !collection.CanIterateElements() {
+		return at(each.Expr.Range(), "for_each must be a list, set, map or object")
+	}
+	outer, scope := d.eval, d.iterators
+	defer func() { d.eval, d.iterators = outer, scope }()
+	d.iterators = append(slices.Clone(scope), iterator)
+	for it := collection.ElementIterator(); it.Next(); {
+		key, value := it.Element()
+		d.eval = outer.NewChild()
+		d.eval.Variables = map[string]cty.Value{iterator: cty.ObjectVal(map[string]cty.Value{"key": key, "value": value})}
+		got, err := d.evaluate(labels.Expr, field+".labels")
+		if err != nil {
+			return err
+		}
+		if got.IsNull() || !got.Type().IsTupleType() && !got.Type().IsListType() || got.LengthInt() != 1 {
+			return at(labels.Expr.Range(), "labels must be a list of one string")
+		}
+		label := got.Index(cty.NumberIntVal(0))
+		if label.IsNull() || label.Type() != cty.String || label.AsString() == "" {
+			return at(labels.Expr.Range(), "labels must be a list of one string")
+		}
+		if err := d.entry(result, name, field, label.AsString(), labels.Expr.Range(), body.Blocks[0].Body); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *declaration) normalize(v cty.Value, field string) (any, error) {

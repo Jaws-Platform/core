@@ -38,10 +38,11 @@ type declaration struct {
 	positions map[string]hcl.Range
 	revision  string
 
-	file     *hclsyntax.Body
-	project  bool
-	eval     *hcl.EvalContext // nil while the declaration is literal-only
-	computed map[string]bool  // fields whose value came from an expression
+	file      *hclsyntax.Body
+	project   bool
+	eval      *hcl.EvalContext // nil while the declaration is literal-only
+	computed  map[string]bool  // fields whose value came from an expression
+	iterators []string         // dynamic block iterators in scope
 }
 
 // These contract versions grant pipelines at the repository level. Validation
@@ -188,6 +189,12 @@ func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string
 		if name == "locals" && prefix == "" {
 			continue // Checked by literalOnly or evaluated by evaluateLocals.
 		}
+		if name == "dynamic" {
+			if err := d.dynamic(block, prefix, allowed, result); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		field := fieldPath(prefix, name)
 		d.positions[field] = block.TypeRange
 		if !slices.Contains(allowed, name) || len(block.Labels) != 1 {
@@ -197,23 +204,31 @@ func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string
 		if err != nil {
 			return nil, err
 		}
-		entries, _ := result[name].(map[string]any)
-		if entries == nil {
-			entries = map[string]any{}
-			result[name] = entries
-		}
-		child := fieldPath(field, label)
-		d.positions[child] = block.LabelRanges[0]
-		if _, exists := entries[label]; exists {
-			return nil, d.problem(child, "duplicate block label")
-		}
-		attrs, err := d.body(block.Body, child, nestedBlocks(name))
-		if err != nil {
+		if err := d.entry(result, name, field, label, block.LabelRanges[0], block.Body); err != nil {
 			return nil, err
 		}
-		entries[label] = attrs
 	}
 	return result, nil
+}
+
+// entry normalizes one labeled block, written or generated, into its parent.
+func (d *declaration) entry(result map[string]any, name, field, label string, at hcl.Range, body *hclsyntax.Body) error {
+	entries, _ := result[name].(map[string]any)
+	if entries == nil {
+		entries = map[string]any{}
+		result[name] = entries
+	}
+	child := fieldPath(field, label)
+	d.positions[child] = at
+	if _, exists := entries[label]; exists {
+		return d.problem(child, "duplicate block label")
+	}
+	attrs, err := d.body(body, child, nestedBlocks(name))
+	if err != nil {
+		return err
+	}
+	entries[label] = attrs
+	return nil
 }
 
 func nestedBlocks(parent string) []string {
