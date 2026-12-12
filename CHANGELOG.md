@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.0](https://github.com/Jaws-Platform/core/compare/v0.25.1...v0.26.0) (2026-12-12)
+
+
+### Features
+
+* **cli:** copy beacon upgrade images from the jaws ecr public registry ([#76](https://github.com/Jaws-Platform/core/issues/76)) ([a10f53e](https://github.com/Jaws-Platform/core/commit/a10f53ebe5868f961c13c5cc04cadb44ad6ca4f2))
+
 ## [0.25.1](https://github.com/Jaws-Platform/core/compare/v0.25.0...v0.25.1) (2026-12-12)
 
 
