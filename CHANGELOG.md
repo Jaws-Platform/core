@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.0](https://github.com/Jaws-Platform/core/compare/v0.27.0...v0.28.0) (2026-12-12)
+
+
+### Features
+
+* **contract:** allow a workload account as the tooling account ([#81](https://github.com/Jaws-Platform/core/issues/81)) ([ba79b59](https://github.com/Jaws-Platform/core/commit/ba79b59a0574a0fc54b442e35f3f1abe9f8012d9))
+
 ## [0.27.0](https://github.com/Jaws-Platform/core/compare/v0.26.0...v0.27.0) (2026-12-12)
 
 
