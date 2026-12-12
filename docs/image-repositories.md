@@ -99,7 +99,7 @@ jaws core image apply   $common --job publish --plan publisher.json --binding-ou
 
 Apply every repository a job names before its publisher. Where the grant requires approval, sign the digest from `jaws core image digest --plan FILE` with the protected approval key and pass `--signature`.
 
-The repository binding has the repository `uri` and its `registry`. The publisher binding has the role `arn`. Neither is secret. In the project repository, store the role ARN and registry as variables of the GitHub environment, then log in and push:
+The repository binding has the repository `uri` and its `registry`. The publisher binding has the role `arn`. Neither is secret. In the project repository, store the role ARN and registry as Actions variables. Run the job in the trusted GitHub environment, then log in and push:
 
 ```yaml
 permissions:
@@ -108,10 +108,12 @@ permissions:
 ```
 
 ```yaml
-- uses: aws-actions/configure-aws-credentials@REVIEWED_COMMIT
-  with:
-    role-to-assume: ${{ vars.PUBLISH_ROLE_ARN }}
-    aws-region: us-east-1
+environment: publish
+steps:
+  - uses: aws-actions/configure-aws-credentials@REVIEWED_COMMIT
+    with:
+      role-to-assume: ${{ vars.PUBLISH_ROLE_ARN }}
+      aws-region: us-east-1
 ```
 
 ## Changes and limits
