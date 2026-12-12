@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.1](https://github.com/Jaws-Platform/core/compare/v0.25.0...v0.25.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **cli:** register an untagged beacon task definition without a tag list ([#74](https://github.com/Jaws-Platform/core/issues/74)) ([17638a6](https://github.com/Jaws-Platform/core/commit/17638a69ebe9c520a2f9ef89542075da851f525f))
+
 ## [0.25.0](https://github.com/Jaws-Platform/core/compare/v0.24.0...v0.25.0) (2026-12-12)
 
 
