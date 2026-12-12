@@ -115,6 +115,42 @@ func TestImageCLIProvisionsRepositoriesThenTheirPublisher(t *testing.T) {
 	}
 }
 
+// An owner with one account keeps tooling state and its image repositories there.
+func TestImageCLIWithToolingInTheWorkloadAccount(t *testing.T) {
+	root := t.TempDir()
+	must(t, os.CopyFS(root, examples.Files()))
+	edit := func(name string, pairs ...string) string {
+		path := filepath.Join(root, name)
+		data, err := os.ReadFile(path)
+		must(t, err)
+		must(t, os.WriteFile(path, []byte(strings.NewReplacer(pairs...).Replace(string(data))), 0600))
+		return path
+	}
+	platform := edit("images/platform.hcl", `"tools"`, `"production"`)
+	edit("images/registries/accounts.hcl", `account "tools" {
+  aws_account_id = "111111111111"
+  environment    = environment.automation
+}`, "")
+	operator, err := os.ReadFile("../../examples/image-repository/operator.json")
+	must(t, err)
+	operatorPath := filepath.Join(root, "operator.json")
+	must(t, os.WriteFile(operatorPath, []byte(strings.Replace(string(operator), "us-west-2:111111111111:table", "us-west-2:444444444444:table", 1)), 0600))
+	engine := &imageCLIEngine{}
+	must(t, runImage(t.Context(), []string{"preview", "--platform", platform, "--project", filepath.Join(root, "images/requests/gateway.hcl"),
+		"--repository", "https://github.com/example/gateway", "--operator", operatorPath, "--resource", "gateway", "--plan", filepath.Join(root, "plan.json")},
+		io.Discard, io.Discard, func(_ context.Context, _ bucketOperator, tooling string) (bucket.Ledger, images.Engine, error) {
+			if tooling != "444444444444" {
+				t.Errorf("tooling account %s", tooling)
+			}
+			return &fixtureLedger{rows: map[[3]string]bucket.Record{}}, engine, nil
+		}))
+	var plan images.Plan
+	must(t, record.Read(filepath.Join(root, "plan.json"), &plan))
+	if plan.ToolingAccount != "444444444444" || plan.Binding.Account != "444444444444" {
+		t.Fatalf("plan tooling %s, target %s", plan.ToolingAccount, plan.Binding.Account)
+	}
+}
+
 func TestGithubSubject(t *testing.T) {
 	for _, tc := range []struct {
 		repository, owner, id, environment, want string
