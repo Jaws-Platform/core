@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.0](https://github.com/Jaws-Platform/core/compare/v0.26.0...v0.27.0) (2026-12-12)
+
+
+### Features
+
+* **cli:** provision image repositories and their publish role ([#79](https://github.com/Jaws-Platform/core/issues/79)) ([10a8d8a](https://github.com/Jaws-Platform/core/commit/10a8d8a15471faf0ac2e256b0af7b1b1921f994d))
+
 ## [0.26.0](https://github.com/Jaws-Platform/core/compare/v0.25.1...v0.26.0) (2026-12-12)
 
 
