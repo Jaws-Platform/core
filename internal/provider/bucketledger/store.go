@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Jaws-Platform/core/internal/workload/bucket"
+	"github.com/Jaws-Platform/core/internal/workload/images"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -149,10 +150,16 @@ func (s *Store) transact(ctx context.Context, writes ...types.TransactWriteItem)
 	}
 }
 
+// standalone reports whether a binding is reserved by itself: a bucket outside
+// hosting, an image repository or an image publisher.
+func standalone(b bucket.Binding) bool {
+	return b.HostingOwner == "" && (b.Kind == bucket.Kind || b.Kind == images.Kind || b.Kind == images.PublisherKind)
+}
+
 // Reserve commits the project-wide counter and the identity to be created in
 // the same transaction. A lost response is resolved using a consistent read.
 func (s *Store) Reserve(ctx context.Context, b bucket.Binding, limit int) (*bucket.Record, error) {
-	if b.HostingOwner != "" || b.Kind != bucket.Kind {
+	if !standalone(b) {
 		return nil, errors.New("use the coupled hosting reservation for a site or origin")
 	}
 	existing, err := s.Lookup(ctx, b.Project, b.Kind, b.Name)
@@ -202,11 +209,11 @@ func (s *Store) Reserve(ctx context.Context, b bucket.Binding, limit int) (*buck
 	if count, readErr := s.Usage(ctx, b.Project, b.Kind); readErr == nil && count >= limit {
 		return nil, fmt.Errorf("project quota reached: %d occupied, limit %d", count, limit)
 	}
-	return nil, fmt.Errorf("reserve bucket slot: %w", err)
+	return nil, fmt.Errorf("reserve %s slot: %w", b.Kind, err)
 }
 
 func (s *Store) Transition(ctx context.Context, b bucket.Binding, from, to string) error {
-	if b.HostingOwner != "" || b.Kind != bucket.Kind {
+	if !standalone(b) {
 		return errors.New("use the coupled hosting transition for a site or origin")
 	}
 	if !(to == bucket.Ready && (from == bucket.InFlight || from == bucket.Ready) || from == bucket.Ready && to == bucket.Retained || from == bucket.InFlight && to == bucket.NameConflict) {
@@ -229,7 +236,7 @@ func (s *Store) Transition(ctx context.Context, b bucket.Binding, from, to strin
 // Matching the full binding (including its unique ID) prevents a stale release
 // from freeing a slot reallocated under the same name.
 func (s *Store) Release(ctx context.Context, b bucket.Binding, from string) error {
-	if b.HostingOwner != "" || b.Kind != bucket.Kind {
+	if !standalone(b) {
 		return errors.New("a site origin cannot be released independently")
 	}
 	if from != bucket.Retained && from != bucket.InFlight && from != bucket.Ready && from != bucket.NameConflict {

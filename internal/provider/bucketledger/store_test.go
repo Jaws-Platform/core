@@ -7,6 +7,7 @@ import (
 
 	"github.com/Jaws-Platform/core/internal/testutil/dynamotest"
 	"github.com/Jaws-Platform/core/internal/workload/bucket"
+	"github.com/Jaws-Platform/core/internal/workload/images"
 )
 
 func TestDynamoDBLocalBucketLifecycle(t *testing.T) {
@@ -135,4 +136,24 @@ func TestDynamoDBLocalBucketLifecycle(t *testing.T) {
 	if _, err := store.Reserve(ctx, anotherProject, 1); err == nil {
 		t.Fatal("released conflicting generation replayed")
 	}
+
+	// Image repositories and publishers hold their own slots, apart from buckets.
+	repository := bucket.Binding{Project: "reports", Kind: images.Kind, Name: "api", PhysicalName: "reports-api", Environment: "prod", Offering: "public-image", Account: "111111111111", ID: "image-1"}
+	publisher := repository
+	publisher.Kind, publisher.Name, publisher.PhysicalName, publisher.ID = images.PublisherKind, "publish", "jaws-publish-reports-publish", "publisher-1"
+	for _, b := range []bucket.Binding{repository, publisher} {
+		if _, err := store.Reserve(ctx, b, 1); err != nil {
+			t.Fatal(err)
+		}
+		transition(b, bucket.InFlight, bucket.Ready)
+		if count, err := store.Usage(ctx, b.Project, b.Kind); err != nil || count != 1 {
+			t.Fatalf("%s usage %d: %v", b.Kind, count, err)
+		}
+	}
+	second := repository
+	second.Name, second.PhysicalName, second.ID = "worker", "reports-worker", "image-2"
+	if _, err := store.Reserve(ctx, second, 1); err == nil || !strings.Contains(err.Error(), "1 occupied") {
+		t.Fatalf("image repository quota: %v", err)
+	}
+	checkUsage(2)
 }

@@ -96,3 +96,7 @@ func (p *Platform) ImagePublishers(proj *Project) ([]ImagePublisher, error) {
 	}
 	return out, nil
 }
+
+func (p *Platform) ImageApprovalRequired(project, environment string) bool {
+	return slices.Contains(p.Projects[project].Grants[ImageRepositoryKind].ApprovalRequiredIn, environment)
+}

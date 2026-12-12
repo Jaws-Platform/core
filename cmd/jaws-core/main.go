@@ -289,7 +289,7 @@ func showPreview(out io.Writer, preview site.Preview, label string, b config.Sit
 }
 
 func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
-	usage := "usage: jaws-core {validate|preview|publish|mirror|bucket|hosting|service|workforce|contacts} [options]"
+	usage := "usage: jaws-core {validate|preview|publish|mirror|bucket|hosting|image|service|workforce|contacts} [options]"
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -318,6 +318,8 @@ func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
 		err = runBucket(context.Background(), args[1:], out, stderr, openBucketProviders)
 	case "hosting":
 		err = runHosting(context.Background(), args[1:], out, stderr, openHosting)
+	case "image":
+		err = runImage(context.Background(), args[1:], out, stderr, openImages)
 	case "preview", "publish":
 		var o options
 		o, err = siteOptions(command, args[1:], stderr)
