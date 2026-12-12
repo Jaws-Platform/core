@@ -191,6 +191,17 @@ AWS_PROFILE=tooling-readonly jaws beacon status \
 
 The command reports the ECS service status, desired, running and pending task counts, and task definition. Exit status 0 means the service lookup succeeded. Exit status 2 means invalid input or a failed lookup. Release and worker health require their own checks. [AWS ECS permissions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_ecs.html)
 
+## Upgrade a deployed Beacon
+
+When a new Beacon release is published, preview and apply the upgrade against the same service ARN. The preview changes nothing. The apply copies the release's images into your private registry, moves the single writer under the stop and writer-grant procedure, and returns to the earlier images if the new task does not become healthy.
+
+```sh
+jaws beacon upgrade preview --service-arn "$service" --plan beacon-upgrade.json
+jaws beacon upgrade apply --plan beacon-upgrade.json --plan-sha256 <digest printed by the preview>
+```
+
+[Steps, recovery and permissions](docs/beacon-upgrades.md)
+
 ## Preview workforce access to AWS accounts
 
 Platform owners declare `access "read_only"` or `access "administrator"` on an organization, nested OU or registered account. The optional `registries/identities.hcl` declares the complete direct roster of an explicitly managed native Identity Center group. The contract provides [generic organization, account and identity examples](https://github.com/Jaws-Platform/contract/tree/v0.11.0/examples/platform/registries).
