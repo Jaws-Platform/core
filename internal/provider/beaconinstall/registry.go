@@ -46,7 +46,7 @@ type Registry struct {
 	log             func(string, ...any)
 }
 
-func NewRegistry(cfg aws.Config, account string, source *GitHub, log func(string, ...any)) *Registry {
+func NewRegistry(cfg aws.Config, account string, source archiveSource, log func(string, ...any)) *Registry {
 	return &Registry{account, cfg.Region, ecr.NewFromConfig(cfg), source, http.DefaultClient,
 		"https://" + account + ".dkr.ecr." + cfg.Region + ".amazonaws.com", log}
 }
