@@ -175,7 +175,7 @@ func runBucket(ctx context.Context, args []string, out, stderr io.Writer, open b
 			return errors.New("supply --resource and --plan for a reviewed operation")
 		}
 	}
-	hub, err := config.LoadPlatform(o.platform)
+	hub, err := loadWorkloadPlatform(o.platform)
 	if err != nil {
 		return err
 	}

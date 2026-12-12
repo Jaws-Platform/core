@@ -84,7 +84,7 @@ func runBucketAdopt(ctx context.Context, command string, args []string, out, std
 	if *platform == "" || *project == "" || *repository == "" || *operator == "" {
 		return errors.New("supply --platform, --project, --repository and --operator")
 	}
-	hub, err := config.LoadPlatform(*platform)
+	hub, err := loadWorkloadPlatform(*platform)
 	if err != nil {
 		return err
 	}

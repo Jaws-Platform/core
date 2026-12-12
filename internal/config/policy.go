@@ -12,9 +12,14 @@ import (
 )
 
 type Platform struct {
+	managementID string
 	*declaration
-	PolicyRevision string `json:"-"`
-	Tooling        string `json:"tooling_account"`
+	Environments            map[string]Environment `json:"environment"`
+	AccountByID             map[string]string      `json:"-"`
+	ApplicationsByAccount   map[string][]string    `json:"-"`
+	ProjectIDsByApplication map[string][]string    `json:"-"`
+	PolicyRevision          string                 `json:"-"`
+	Tooling                 string                 `json:"tooling_account"`
 	WorkforcePolicy
 	Contacts     ContactPolicy               `json:"-"`
 	Profiles     map[string]struct{}         `json:"profile"`
@@ -49,8 +54,10 @@ type offering struct {
 }
 
 type application struct {
-	Region       string
-	Environments map[string]string
+	Placement        string
+	Order, Supported []string
+	Region           string
+	Environments     map[string]string
 }
 
 type projectBinding struct {
@@ -134,35 +141,14 @@ func loadPlatform(path string, warn func(error)) (*Platform, error) {
 	if err != nil {
 		return nil, err
 	}
+	return validatePlatform(d, warn)
+}
+
+func validatePlatform(d *declaration, warn func(error)) (*Platform, error) {
+	var err error
 	p := &Platform{declaration: d}
-	legacy := d.legacyOperations()
-	if legacy {
-		d.data["project"] = d.data["onboarding"]
-	}
-	// Reading the old bindings is diagnostic only. Every operation still has to
-	// pass the schema embedded in this build before it can use the platform.
-	decodeErr := d.decode(p)
-	if legacy && warn != nil && decodeErr == nil {
-		if findings := p.legacyStageFindings(); findings != nil {
-			warn(findings)
-		}
-	}
-	if err := d.validate("platform"); err != nil {
+	if err := p.decodePlatform(warn); err != nil {
 		return nil, err
-	}
-	if decodeErr != nil {
-		return nil, decodeErr
-	}
-	if !legacy {
-		if err := p.stageAccountConflicts(); err != nil {
-			return nil, err
-		}
-		if err := p.accountEnvironmentMismatches(); err != nil {
-			return nil, err
-		}
-		if err := p.resolveApplications(); err != nil {
-			return nil, err
-		}
 	}
 	if d.data["contract_version"] == "0.11.0" {
 		for name, entry := range p.Projects {
@@ -206,7 +192,7 @@ func loadPlatform(path string, warn func(error)) (*Platform, error) {
 	services := make(map[serviceTarget]serviceGrant)
 	for _, name := range slices.Sorted(maps.Keys(p.Projects)) {
 		entry := p.Projects[name]
-		field := "project." + name
+		field := p.projectPath(name)
 		_, ok := p.Sites[entry.Site]
 		if entry.Site != "" && !ok {
 			return nil, p.problem(field+".site", "unknown site %q", entry.Site)

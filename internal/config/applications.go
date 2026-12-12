@@ -17,7 +17,10 @@ func (p *Platform) CheckProjectTarget(project, account, region string) error {
 	if !ok {
 		return p.problem("project", "unknown project %q", project)
 	}
-	if entry.Application == "" {
+	if err := p.CheckDestination(account, ""); err != nil {
+		return err
+	}
+	if entry.Application == "" || p.Applications[entry.Application].Placement == "operator" {
 		return nil
 	}
 	if expected := p.ProjectRegion(project); expected != region {
@@ -28,7 +31,11 @@ func (p *Platform) CheckProjectTarget(project, account, region string) error {
 			return nil
 		}
 	}
-	return p.problem("project."+project+".targets", "protected target account %q is outside the selected application targets", account)
+	field := "project." + project + ".targets"
+	if p.typed {
+		field = p.projectPath(project) + ".environments"
+	}
+	return p.problem(field, "protected target account %q is outside the selected application targets", account)
 }
 
 // Resolve the explicit target subset once, before evaluating grants or service

@@ -80,6 +80,9 @@ func VerifyTargets(policy config.WorkforcePolicy, b Binding, actual awsorganizat
 		actual.Accounts[b.ManagementID].State != "ACTIVE" {
 		return nil, fmt.Errorf("AWS did not verify the bound organization and active management account")
 	}
+	if err := policy.CheckManagement(actual.ManagementID); err != nil {
+		return nil, err
+	}
 	paths := map[string]string{}
 	for _, alias := range slices.Sorted(maps.Keys(b.Accounts)) {
 		id := b.Accounts[alias]

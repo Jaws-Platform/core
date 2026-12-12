@@ -72,7 +72,7 @@ func (p *Platform) checkSiteHosting() error {
 			continue
 		}
 		if previous := owners[site]; previous != "" {
-			return p.problem("project."+project+".site", "managed site is already bound to project %q", previous)
+			return p.problem(p.projectPath(project)+".site", "managed site is already bound to project %q", previous)
 		}
 		owners[site] = project
 	}

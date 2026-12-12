@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -25,7 +26,7 @@ var registryBlocks = map[string][]string{
 	"accounts": {"account"}, "sites": {"site"}, "pipelines": {"pipeline"},
 	"organizations": {"organization"}, "identities": {"managed_group"},
 	"profiles": {"profile"}, "projects": {"project"}, "infrastructure": {"infrastructure"},
-	"applications": {"application"},
+	"applications": {"application"}, "environments": {"environment"},
 	// Legacy blocks remain parseable for read-only upgrade diagnostics.
 	"onboarding": {"onboarding"}, "resource_types": {"resource_type"},
 	"contacts": {"primary_contact", "alternate_contact"},
@@ -39,6 +40,7 @@ type declaration struct {
 	revision  string
 
 	file      *hclsyntax.Body
+	typed     bool
 	project   bool
 	eval      *hcl.EvalContext // nil while the declaration is literal-only
 	computed  map[string]bool  // fields whose value came from an expression
@@ -52,6 +54,8 @@ func (d *declaration) legacyOperations() bool {
 	return version == "0.5.0" || version == "0.6.0"
 }
 
+var selectionIndex = regexp.MustCompile(`(environments|approval_required_in)\.([0-9]+)$`)
+
 func (d *declaration) problem(field, format string, args ...any) error {
 	loc := hcl.Range{Filename: d.path, Start: hcl.Pos{Line: 1}}
 	for key := field; key != ""; {
@@ -64,6 +68,9 @@ func (d *declaration) problem(field, format string, args ...any) error {
 			break
 		}
 		key = key[:i]
+	}
+	if d.typed {
+		field = selectionIndex.ReplaceAllString(field, "${1}[${2}]")
 	}
 	return fmt.Errorf("%s:%d: %s: %s", loc.Filename, loc.Start.Line, field, fmt.Sprintf(format, args...))
 }
@@ -175,7 +182,7 @@ func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string
 		case d.eval == nil || field == "contract_version" || field == "registries":
 			val, err = d.literal(attr.Expr, field)
 		default:
-			val, err = d.value(attr.Expr, field)
+			val, err = d.value(attr.Expr, field, strings.SplitN(prefix, ".", 2)[0], name)
 		}
 		if err != nil {
 			return nil, err
@@ -219,10 +226,10 @@ func (d *declaration) entry(result map[string]any, name, field, label string, at
 		result[name] = entries
 	}
 	child := fieldPath(field, label)
-	d.positions[child] = at
 	if _, exists := entries[label]; exists {
-		return d.problem(child, "duplicate block label")
+		return rangeProblem(at, child, "duplicate block label, first declared at %s", d.positions[child])
 	}
+	d.positions[child] = at
 	attrs, err := d.body(body, child, nestedBlocks(name))
 	if err != nil {
 		return err
@@ -378,7 +385,14 @@ func readDeclaration(path, typ string) (*declaration, error) {
 		files = append(files, r.declaration)
 	}
 	if expressionsAllowed(version) {
-		ctx, err := evaluateLocals(files)
+		var symbols map[string]cty.Value
+		if version == applicationVersion {
+			symbols, err = referenceSymbols(files)
+			if err != nil {
+				return nil, err
+			}
+		}
+		ctx, err := evaluateLocals(files, symbols)
 		if err != nil {
 			return nil, err
 		}
@@ -403,7 +417,7 @@ func (d *declaration) validate(typ string) error {
 	version, _ := d.data["contract_version"].(string)
 	schemas, err := contract.SchemasFor(version)
 	if err != nil {
-		return d.problem("contract_version", "unsupported Contract version %q; use 0.11.0, 0.12.0, 0.13.0, 0.14.0 or 0.15.0", version)
+		return d.problem("contract_version", "unsupported Contract version %q; use 0.11.0, 0.12.0, 0.13.0, 0.14.0, 0.15.0 or 0.16.0", version)
 	}
 	file, err := schemas.Open(name)
 	if err != nil {
@@ -461,7 +475,7 @@ func (d *declaration) decode(out any) error {
 // and nested policy keys with the same spelling still identify real authority.
 func policyFields(data map[string]any) map[string]any {
 	policy := maps.Clone(data)
-	for _, kind := range []string{"organization", "account", "application", "project", "infrastructure", "pipeline", "profile", "site"} {
+	for _, kind := range []string{"environment", "organization", "account", "application", "project", "infrastructure", "pipeline", "profile", "site"} {
 		if entries, ok := data[kind].(map[string]any); ok {
 			policy[kind] = operationalBlocks(entries)
 		}
@@ -483,6 +497,9 @@ func operationalBlocks(entries map[string]any) map[string]any {
 		if children, ok := fields["ou"].(map[string]any); ok {
 			fields["ou"] = operationalBlocks(children)
 		}
+		if children, ok := fields["projects"].(map[string]any); ok {
+			fields["projects"] = operationalBlocks(children)
+		}
 		blocks[name] = fields
 	}
 	return blocks
@@ -502,4 +519,32 @@ func compilePattern(pattern string) (jsonschema.Regexp, error) {
 		return nil, err
 	}
 	return schemaPattern{re}, nil
+}
+
+// In 0.16 string lists are sets except for the application's account order.
+// Preserve arrays of objects (stages and gates) exactly as reviewed.
+func canonical(value any, path ...string) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := maps.Clone(v)
+		for key, item := range v {
+			out[key] = canonical(item, append(path, key)...)
+		}
+		return out
+	case []any:
+		if len(path) == 3 && path[0] == "application" && path[2] == "environments" {
+			return v
+		}
+		items := make([]string, len(v))
+		for i, item := range v {
+			s, ok := item.(string)
+			if !ok {
+				return v
+			}
+			items[i] = s
+		}
+		slices.Sort(items)
+		return items
+	}
+	return value
 }

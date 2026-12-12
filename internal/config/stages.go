@@ -111,3 +111,28 @@ func (p *Platform) legacyStageFindings() error {
 	}
 	return errors.Join(findings...)
 }
+
+func (p *Platform) checkRoute(field string, entry projectBinding, pipe pipeline) error {
+	if !p.typed {
+		return nil
+	}
+	if len(pipe.Stages) == 0 {
+		return p.problem(field, "empty service route")
+	}
+	last := -1
+	for _, step := range pipe.Stages {
+		alias, ok := entry.Environments[step.Target]
+		if !ok {
+			return p.problem(field, "project permission denied for %q, selected %v", step.Target, entry.Targets)
+		}
+		rank := slices.Index(p.Applications[entry.Application].Order, step.Target)
+		if rank <= last {
+			return p.problem(field, "step %q violates forward application order", step.Target)
+		}
+		last = rank
+		if err := p.CheckDestination(p.Accounts[alias].ID, ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}

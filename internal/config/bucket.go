@@ -1,6 +1,9 @@
 package config
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+)
 
 // Resource is a project infrastructure selection.
 type Resource struct {
@@ -35,7 +38,7 @@ type BucketGrant struct {
 
 func (p *Platform) checkResourceGrants(project string, entry projectBinding) error {
 	for kind, grant := range entry.Grants {
-		field := "project." + project + "." + p.grantField() + "." + kind
+		field := p.projectPath(project) + "." + p.grantField() + "." + kind
 		for _, offering := range grant.Infrastructure {
 			if p.Offerings[offering].Kind != kind {
 				return p.problem(field+".infrastructure", "%q must be a registered %s offering", offering, kind)
@@ -51,14 +54,26 @@ func (p *Platform) checkResourceGrants(project string, entry projectBinding) err
 				}
 			}
 		}
-		for _, env := range grant.Environments {
+		for i, env := range grant.Environments {
+			at := fmt.Sprintf("%s.environments.%d", field, i)
+			if p.typed {
+				if err := p.workload(at, env); err != nil {
+					return err
+				}
+			}
 			if _, ok := entry.Environments[env]; !ok {
-				return p.problem(field+".environments", "%q must map to a registered account on this enrollment", env)
+				return p.problem(at, "%q must map to a registered account on this enrollment", env)
 			}
 		}
-		for _, env := range grant.ApprovalRequiredIn {
+		for i, env := range grant.ApprovalRequiredIn {
+			at := fmt.Sprintf("%s.approval_required_in.%d", field, i)
+			if p.typed {
+				if err := p.workload(at, env); err != nil {
+					return err
+				}
+			}
 			if !slices.Contains(grant.Environments, env) {
-				return p.problem(field+".approval_required_in", "%q must be a granted environment", env)
+				return p.problem(at, "%q must be a granted environment", env)
 			}
 		}
 	}
@@ -108,8 +123,13 @@ func (p *Platform) resolveGrantedOffering(proj *Project, declaration, name, alia
 	if !ok {
 		return BucketGrant{}, proj.problem(field+".uses", "unknown platform offering %q", alias)
 	}
+	if p.typed {
+		if err := p.workload("environment", resource.Environment); err != nil {
+			return BucketGrant{}, err
+		}
+	}
 	entry := p.Projects[proj.Name]
-	grantField := "project." + proj.Name + "." + p.grantField() + "." + offering.Kind
+	grantField := p.projectPath(proj.Name) + "." + p.grantField() + "." + offering.Kind
 	grant, ok := entry.Grants[offering.Kind]
 	allowed := grant.Infrastructure
 	list := ".infrastructure"
@@ -125,6 +145,9 @@ func (p *Platform) resolveGrantedOffering(proj *Project, declaration, name, alia
 		return BucketGrant{}, proj.problem(field+".environment", "%s.environments does not grant %q", grantField, resource.Environment)
 	case grant.AllowedNames != nil && !slices.Contains(grant.AllowedNames, name):
 		return BucketGrant{}, proj.problem(field, "%s.allowed_names does not include %q", grantField, name)
+	}
+	if err := p.CheckDestination(p.Accounts[entry.Environments[resource.Environment]].ID, ""); err != nil {
+		return BucketGrant{}, err
 	}
 	return BucketGrant{
 		Region:  p.ProjectRegion(proj.Name),

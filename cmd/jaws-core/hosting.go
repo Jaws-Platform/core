@@ -143,7 +143,7 @@ func runHosting(ctx context.Context, args []string, out, stderr io.Writer, open 
 	if o.platform == "" || o.project == "" || o.repo == "" || o.operator == "" || o.resource == "" {
 		return errors.New("supply --platform, --project, --repository, --operator and --resource")
 	}
-	hub, err := config.LoadPlatform(o.platform)
+	hub, err := loadWorkloadPlatform(o.platform)
 	if err != nil {
 		return err
 	}

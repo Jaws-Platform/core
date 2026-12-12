@@ -53,7 +53,7 @@ func runService(args []string, out, stderr io.Writer) error {
 	if *runtime != "dynamodb" && *runtime != "postgresql" {
 		return fmt.Errorf("unsupported Tooling runtime %q", *runtime)
 	}
-	hub, err := config.LoadPlatform(*platform)
+	hub, err := loadWorkloadPlatform(*platform)
 	if err != nil {
 		return fmt.Errorf("validate platform for tooling preparation: %w", err)
 	}
