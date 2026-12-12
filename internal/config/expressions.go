@@ -1,0 +1,323 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/function"
+)
+
+// From Contract 0.15.0, platform declarations and their registry files may use
+// HCL expressions over a shared set of local values. Project declarations,
+// contract_version and registries stay literal. There are no functions and no
+// inputs, so the normalized result depends only on the reviewed files.
+
+// omitted marks an attribute whose expression evaluated to null.
+type omitted struct{}
+
+func expressionsAllowed(version any) bool {
+	s, _ := version.(string)
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	var n [3]int
+	for i, p := range parts {
+		v, err := strconv.Atoi(p)
+		if err != nil {
+			return false
+		}
+		n[i] = v
+	}
+	return n[0] > 0 || n[1] >= 15
+}
+
+func rangeProblem(r hcl.Range, field, format string, args ...any) error {
+	return fmt.Errorf("%s:%d: %s: %s", r.Filename, r.Start.Line, field, fmt.Sprintf(format, args...))
+}
+
+// literalOnly rejects locals blocks in files that must stay literal.
+func (d *declaration) literalOnly() error {
+	for _, block := range d.file.Blocks {
+		if block.Type != "locals" {
+			continue
+		}
+		if d.project {
+			return rangeProblem(block.TypeRange, "locals", "project declarations accept only literal values")
+		}
+		return rangeProblem(block.TypeRange, "locals", "expressions require contract 0.15.0 or later")
+	}
+	return nil
+}
+
+type localValue struct {
+	expr hclsyntax.Expression
+	name hcl.Range
+}
+
+// evaluateLocals reads every locals block across the platform files, orders
+// them by their references and evaluates each once.
+func evaluateLocals(files []*declaration) (*hcl.EvalContext, error) {
+	defs := map[string]localValue{}
+	for _, f := range files {
+		for _, block := range f.file.Blocks {
+			if block.Type != "locals" {
+				continue
+			}
+			if len(block.Labels) != 0 || len(block.Body.Blocks) != 0 {
+				return nil, rangeProblem(block.TypeRange, "locals", "expected an unlabeled block of attributes")
+			}
+			for _, name := range slices.Sorted(maps.Keys(block.Body.Attributes)) {
+				attr := block.Body.Attributes[name]
+				if prev, ok := defs[name]; ok {
+					return nil, rangeProblem(attr.NameRange, "local."+name, "duplicate local value; first defined at %s:%d",
+						prev.name.Filename, prev.name.Start.Line)
+				}
+				defs[name] = localValue{attr.Expr, attr.NameRange}
+			}
+		}
+	}
+	deps := map[string][]string{}
+	for _, name := range slices.Sorted(maps.Keys(defs)) {
+		refs, err := checkExpression(defs[name].expr, "local."+name, func(ref string) bool { _, ok := defs[ref]; return ok })
+		if err != nil {
+			return nil, err
+		}
+		deps[name] = refs
+	}
+
+	ctx := &hcl.EvalContext{
+		Variables: map[string]cty.Value{"local": cty.EmptyObjectVal},
+		Functions: map[string]function.Function{},
+	}
+	values := map[string]cty.Value{}
+	state := map[string]int{} // 1 while visiting, 2 once evaluated
+	var stack []string
+	var visit func(string) error
+	visit = func(name string) error {
+		switch state[name] {
+		case 2:
+			return nil
+		case 1:
+			i := slices.Index(stack, name)
+			loop := append(slices.Clone(stack[i:]), name)
+			for j := range loop {
+				loop[j] = "local." + loop[j]
+			}
+			return rangeProblem(defs[loop[0][6:]].name, loop[0], "cycle %s", strings.Join(loop, " -> "))
+		}
+		state[name] = 1
+		stack = append(stack, name)
+		for _, ref := range deps[name] {
+			if err := visit(ref); err != nil {
+				return err
+			}
+		}
+		stack = stack[:len(stack)-1]
+		ctx.Variables["local"] = cty.ObjectVal(values)
+		v, diags := defs[name].expr.Value(ctx)
+		if diags.HasErrors() {
+			return diagnosticProblem(diags, "local."+name)
+		}
+		if !v.IsWhollyKnown() {
+			return rangeProblem(defs[name].expr.Range(), "local."+name, "value is not known")
+		}
+		values[name] = v
+		state[name] = 2
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(defs)) {
+		if err := visit(name); err != nil {
+			return nil, err
+		}
+	}
+	ctx.Variables["local"] = cty.ObjectVal(values)
+	return ctx, nil
+}
+
+// checkExpression rejects function calls and references to anything other
+// than a defined local value. It returns the referenced local names, sorted.
+func checkExpression(expr hclsyntax.Expression, field string, defined func(string) bool) ([]string, error) {
+	var err error
+	hclsyntax.VisitAll(expr, func(node hclsyntax.Node) hcl.Diagnostics {
+		if err != nil {
+			return nil
+		}
+		switch n := node.(type) {
+		case *hclsyntax.FunctionCallExpr:
+			err = rangeProblem(n.NameRange, field, "functions are not supported in contract 0.15.0; found %s()", n.Name)
+		case *hclsyntax.ObjectConsExpr:
+			seen := map[string]bool{}
+			for _, item := range n.Items {
+				key, diags := item.KeyExpr.Value(nil)
+				if diags.HasErrors() || !key.IsKnown() || key.IsNull() || key.Type() != cty.String {
+					continue
+				}
+				if seen[key.AsString()] {
+					err = rangeProblem(item.KeyExpr.Range(), fieldPath(field, key.AsString()), "duplicate field")
+					return nil
+				}
+				seen[key.AsString()] = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	refs := map[string]bool{}
+	for _, tr := range expr.Variables() {
+		if tr.RootName() != "local" {
+			return nil, rangeProblem(tr.SourceRange(), field, "only local values can be referenced; found %s", tr.RootName())
+		}
+		if len(tr) < 2 {
+			return nil, rangeProblem(tr.SourceRange(), field, "expected local.<name>")
+		}
+		attr, ok := tr[1].(hcl.TraverseAttr)
+		if !ok {
+			return nil, rangeProblem(tr.SourceRange(), field, "expected local.<name>")
+		}
+		if !defined(attr.Name) {
+			return nil, rangeProblem(tr.SourceRange(), field, "local.%s is not defined", attr.Name)
+		}
+		refs[attr.Name] = true
+	}
+	return slices.Sorted(maps.Keys(refs)), nil
+}
+
+func diagnosticProblem(diags hcl.Diagnostics, field string) error {
+	for _, diag := range diags {
+		if diag.Severity != hcl.DiagError {
+			continue
+		}
+		msg := diag.Summary
+		if diag.Detail != "" {
+			msg += ": " + diag.Detail
+		}
+		if diag.Subject != nil {
+			return rangeProblem(*diag.Subject, field, "%s", msg)
+		}
+		return fmt.Errorf("%s: %s", field, msg)
+	}
+	return fmt.Errorf("%s: %s", field, diags.Error())
+}
+
+// value evaluates one attribute and converts it to the shapes literal returns.
+func (d *declaration) value(expr hclsyntax.Expression, field string) (any, error) {
+	d.positions[field] = expr.Range()
+	if _, err := checkExpression(expr, field, func(name string) bool {
+		return d.eval.Variables["local"].Type().HasAttribute(name)
+	}); err != nil {
+		return nil, err
+	}
+	v, diags := expr.Value(d.eval)
+	if diags.HasErrors() {
+		return nil, diagnosticProblem(diags, field)
+	}
+	if v.IsNull() {
+		return omitted{}, nil
+	}
+	if len(expr.Variables()) > 0 {
+		d.computed[field] = true
+	}
+	return d.normalize(v, field)
+}
+
+func (d *declaration) normalize(v cty.Value, field string) (any, error) {
+	if !v.IsWhollyKnown() {
+		return nil, d.problem(field, "value is not known")
+	}
+	if v.IsNull() {
+		return nil, d.problem(field, "null is only allowed as an attribute or object field value")
+	}
+	ty := v.Type()
+	switch {
+	case ty == cty.String:
+		return v.AsString(), nil
+	case ty == cty.Bool:
+		return v.True(), nil
+	case ty == cty.Number:
+		n := v.AsBigFloat()
+		if !n.IsInt() {
+			return nil, d.problem(field, "expected a whole number, got %s", n.Text('g', -1))
+		}
+		return json.Number(n.Text('f', 0)), nil
+	case ty.IsListType() || ty.IsTupleType() || ty.IsSetType():
+		values := []any{}
+		for it, i := v.ElementIterator(), 0; it.Next(); i++ {
+			_, elem := it.Element()
+			child := fmt.Sprintf("%s.%d", field, i)
+			if elem.IsNull() {
+				return nil, d.problem(child, "null is only allowed as an attribute or object field value")
+			}
+			item, err := d.normalize(elem, child)
+			if err != nil {
+				return nil, err
+			}
+			values = append(values, item)
+		}
+		return values, nil
+	case ty.IsMapType() || ty.IsObjectType():
+		values := map[string]any{}
+		for it := v.ElementIterator(); it.Next(); {
+			key, elem := it.Element()
+			if elem.IsNull() {
+				continue
+			}
+			child := fieldPath(field, key.AsString())
+			item, err := d.normalize(elem, child)
+			if err != nil {
+				return nil, err
+			}
+			values[key.AsString()] = item
+		}
+		return values, nil
+	}
+	return nil, d.problem(field, "unsupported value type %s", ty.FriendlyName())
+}
+
+// evaluated describes a computed value in a schema or policy error.
+func (d *declaration) evaluated(field string) string {
+	parts := strings.Split(field, ".")
+	for i := len(parts); i > 0; i-- {
+		if d.computed[strings.Join(parts[:i], ".")] {
+			var value any = d.data
+			for _, part := range parts {
+				m, ok := value.(map[string]any)
+				if !ok {
+					if list, isList := value.([]any); isList {
+						if n, err := strconv.Atoi(part); err == nil && n < len(list) {
+							value = list[n]
+							continue
+						}
+					}
+					return ""
+				}
+				value = m[part]
+			}
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return ""
+			}
+			return fmt.Sprintf(" (evaluated to %s)", raw)
+		}
+	}
+	return ""
+}
+
+// Normalized returns the evaluated platform declaration, with registries
+// merged and map keys sorted, as the schema and policy checks read it.
+func (p *Platform) Normalized() ([]byte, error) {
+	raw, err := json.MarshalIndent(p.data, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(raw, '\n'), nil
+}

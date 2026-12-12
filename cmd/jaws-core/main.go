@@ -35,12 +35,21 @@ type options struct {
 	resume                                                                                  bool
 }
 
+const validateUsage = "usage: jaws-core validate --platform FILE {--project FILE [FILE ...] | --print}"
+
 func validate(args []string, out, stderr io.Writer) error {
 	var path string
 	var projects []string
+	var print bool
 	for i := 0; i < len(args); {
 		name, value, inline := strings.Cut(args[i], "=")
 		switch name {
+		case "--print":
+			if inline {
+				return errors.New("--print takes no value")
+			}
+			print = true
+			i++
 		case "--platform":
 			if inline {
 				path = value
@@ -72,13 +81,21 @@ func validate(args []string, out, stderr io.Writer) error {
 			return fmt.Errorf("unexpected validate argument %q", args[i])
 		}
 	}
-	if path == "" || len(projects) == 0 {
-		return errors.New("usage: jaws-core validate --platform FILE --project FILE [FILE ...]")
+	if path == "" || len(projects) == 0 && !print || len(projects) > 0 && print {
+		return errors.New(validateUsage)
 	}
 	hub, err := config.ReviewPlatform(path, func(err error) {
 		fmt.Fprintf(stderr, "contract upgrade warning: %v\n", err)
 	})
 	if err != nil {
+		return err
+	}
+	if print {
+		raw, err := hub.Normalized()
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(raw)
 		return err
 	}
 	reviewed, err := hub.Review(projects)
@@ -272,7 +289,7 @@ func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
 		fmt.Fprintln(out, usage)
 	case "validate":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
-			fmt.Fprintln(out, "usage: jaws-core validate --platform FILE --project FILE [FILE ...]")
+			fmt.Fprintln(out, validateUsage)
 			return 0
 		}
 		err = validate(args[1:], out, stderr)

@@ -37,6 +37,11 @@ type declaration struct {
 	data      map[string]any
 	positions map[string]hcl.Range
 	revision  string
+
+	file     *hclsyntax.Body
+	project  bool
+	eval     *hcl.EvalContext // nil while the declaration is literal-only
+	computed map[string]bool  // fields whose value came from an expression
 }
 
 // These contract versions grant pipelines at the repository level. Validation
@@ -163,18 +168,26 @@ func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string
 		}
 		var val any
 		var err error
-		if name == "origin" && strings.HasPrefix(prefix, "resource.") {
+		switch {
+		case name == "origin" && strings.HasPrefix(prefix, "resource."):
 			val, err = d.originReference(attr.Expr, field)
-		} else {
+		case d.eval == nil || field == "contract_version" || field == "registries":
 			val, err = d.literal(attr.Expr, field)
+		default:
+			val, err = d.value(attr.Expr, field)
 		}
 		if err != nil {
 			return nil, err
 		}
-		result[name] = val
+		if _, null := val.(omitted); !null {
+			result[name] = val
+		}
 	}
 	for _, block := range body.Blocks {
 		name := block.Type
+		if name == "locals" && prefix == "" {
+			continue // Checked by literalOnly or evaluated by evaluateLocals.
+		}
 		field := fieldPath(prefix, name)
 		d.positions[field] = block.TypeRange
 		if !slices.Contains(allowed, name) || len(block.Labels) != 1 {
@@ -214,7 +227,8 @@ func nestedBlocks(parent string) []string {
 	}
 }
 
-func parseDeclaration(path string, allowed []string) (*declaration, error) {
+// parseDeclaration reads the syntax only. read normalizes it into data.
+func parseDeclaration(path string) (*declaration, error) {
 	if filepath.Ext(path) != ".hcl" {
 		return nil, fmt.Errorf("%s: expected a .hcl declaration", path)
 	}
@@ -226,41 +240,73 @@ func parseDeclaration(path string, allowed []string) (*declaration, error) {
 	if diags.HasErrors() {
 		return nil, errors.New(diags.Error())
 	}
-	d := &declaration{path: path, source: src, positions: map[string]hcl.Range{}}
-	d.data, err = d.body(file.Body.(*hclsyntax.Body), "", allowed)
-	return d, err
+	return &declaration{path: path, source: src, positions: map[string]hcl.Range{}, computed: map[string]bool{},
+		file: file.Body.(*hclsyntax.Body)}, nil
 }
 
-func (d *declaration) loadRegistries() error {
-	raw, ok := d.data["registries"]
+func (d *declaration) read(allowed []string) (err error) {
+	d.data, err = d.body(d.file, "", allowed)
+	return err
+}
+
+// header reads a top-level field that must stay literal in every version.
+func (d *declaration) header(name string) (any, error) {
+	attr, ok := d.file.Attributes[name]
 	if !ok {
-		return nil
+		return nil, nil
+	}
+	return d.literal(attr.Expr, name)
+}
+
+type registry struct {
+	name string
+	*declaration
+}
+
+// parseRegistries parses each listed registry file without normalizing it, so
+// local values from every file are known before any attribute is evaluated.
+func (d *declaration) parseRegistries() ([]registry, error) {
+	raw, err := d.header("registries")
+	if raw == nil || err != nil {
+		return nil, err
 	}
 	names, ok := raw.([]any)
 	if !ok {
-		return d.problem("registries", "expected a list")
+		return nil, d.problem("registries", "expected a list")
 	}
 	root, err := filepath.EvalSymlinks(filepath.Dir(d.path))
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var regs []registry
 	for _, v := range names {
 		name, _ := v.(string)
-		blocks, ok := registryBlocks[name]
-		if !ok {
-			return d.problem("registries", "unknown registry %v", v)
+		if _, ok := registryBlocks[name]; !ok {
+			return nil, d.problem("registries", "unknown registry %v", v)
 		}
 		path := filepath.Join(root, "registries", name+".hcl")
 		real, err := filepath.EvalSymlinks(path)
 		if err != nil || real != path {
-			return d.problem("registries", "expected a regular file at %s", path)
+			return nil, d.problem("registries", "expected a regular file at %s", path)
 		}
 		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() {
-			return d.problem("registries", "expected a regular file at %s", path)
+			return nil, d.problem("registries", "expected a regular file at %s", path)
 		}
-		reg, err := parseDeclaration(path, platformBlocks())
+		reg, err := parseDeclaration(path)
 		if err != nil {
+			return nil, err
+		}
+		regs = append(regs, registry{name, reg})
+	}
+	return regs, nil
+}
+
+func (d *declaration) loadRegistries(regs []registry) error {
+	for _, r := range regs {
+		name, reg, path := r.name, r.declaration, r.path
+		blocks := registryBlocks[name]
+		if err := reg.read(platformBlocks()); err != nil {
 			return err
 		}
 		for _, field := range slices.Sorted(maps.Keys(reg.data)) {
@@ -279,6 +325,7 @@ func (d *declaration) loadRegistries() error {
 			d.data[block] = entries
 		}
 		maps.Copy(d.positions, reg.positions)
+		maps.Copy(d.computed, reg.computed)
 	}
 	return nil
 }
@@ -292,20 +339,48 @@ func platformBlocks() []string {
 }
 
 func readDeclaration(path, typ string) (*declaration, error) {
-	allowed := []string{"deployment", "job", "resource"}
-	if typ == "platform" {
-		allowed = platformBlocks()
-	}
-	d, err := parseDeclaration(path, allowed)
+	d, err := parseDeclaration(path)
 	if err != nil {
 		return nil, err
 	}
-	if typ == "platform" {
-		if err := d.loadRegistries(); err != nil {
+	if typ != "platform" {
+		d.project = true
+		if err := d.literalOnly(); err != nil {
 			return nil, err
 		}
+		return d, d.read([]string{"deployment", "job", "resource"})
 	}
-	return d, nil
+	version, err := d.header("contract_version")
+	if err != nil {
+		return nil, err
+	}
+	regs, err := d.parseRegistries()
+	if err != nil {
+		return nil, err
+	}
+	files := []*declaration{d}
+	for _, r := range regs {
+		files = append(files, r.declaration)
+	}
+	if expressionsAllowed(version) {
+		ctx, err := evaluateLocals(files)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			f.eval = ctx
+		}
+	} else {
+		for _, f := range files {
+			if err := f.literalOnly(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := d.read(platformBlocks()); err != nil {
+		return nil, err
+	}
+	return d, d.loadRegistries(regs)
 }
 
 func (d *declaration) validate(typ string) error {
@@ -313,7 +388,7 @@ func (d *declaration) validate(typ string) error {
 	version, _ := d.data["contract_version"].(string)
 	schemas, err := contract.SchemasFor(version)
 	if err != nil {
-		return d.problem("contract_version", "unsupported Contract version %q; use 0.11.0, 0.12.0, 0.13.0 or 0.14.0", version)
+		return d.problem("contract_version", "unsupported Contract version %q; use 0.11.0, 0.12.0, 0.13.0, 0.14.0 or 0.15.0", version)
 	}
 	file, err := schemas.Open(name)
 	if err != nil {
@@ -344,7 +419,8 @@ func (d *declaration) validate(typ string) error {
 			if extra, ok := v.ErrorKind.(*kind.AdditionalProperties); ok && len(extra.Properties) > 0 {
 				parts = append(slices.Clone(parts), extra.Properties[0])
 			}
-			return d.problem(strings.Join(parts, "."), "%s", v)
+			field := strings.Join(parts, ".")
+			return d.problem(field, "%s%s", v, d.evaluated(field))
 		}
 		return err
 	}
