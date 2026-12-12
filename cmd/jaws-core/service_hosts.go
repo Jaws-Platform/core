@@ -104,7 +104,7 @@ func inspectServiceHosts(ctx context.Context, args []string, out io.Writer, open
 	if *platform == "" || *bindings == "" || flags.NArg() != 0 {
 		return errors.New(verifyHostsUsage)
 	}
-	hub, err := config.LoadPlatform(*platform)
+	hub, err := loadWorkloadPlatform(*platform)
 	if err != nil {
 		return err
 	}

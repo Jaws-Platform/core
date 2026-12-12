@@ -90,6 +90,9 @@ func validate(args []string, out, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := hub.BindManagement(os.Getenv("JAWS_VERIFIED_MANAGEMENT_ACCOUNT_ID")); err != nil {
+		return err
+	}
 	if print {
 		raw, err := hub.Normalized()
 		if err != nil {
@@ -97,6 +100,11 @@ func validate(args []string, out, stderr io.Writer) error {
 		}
 		_, err = out.Write(raw)
 		return err
+	}
+	for _, alias := range slices.Sorted(maps.Keys(hub.ApplicationsByAccount)) {
+		if apps := hub.ApplicationsByAccount[alias]; len(apps) > 1 {
+			fmt.Fprintf(out, "shared account %s: %s\n", alias, strings.Join(apps, ", "))
+		}
 	}
 	reviewed, err := hub.Review(projects)
 	if err != nil {
@@ -127,7 +135,12 @@ func validate(args []string, out, stderr io.Writer) error {
 			summary = []string{"no delegated operations"}
 		}
 		if entry := hub.Projects[name]; entry.Application != "" {
-			summary = append(summary, "application "+entry.Application, "application region "+hub.ProjectRegion(name))
+			summary = append(summary, "application "+entry.Application)
+			if region := hub.ProjectRegion(name); region != "" {
+				summary = append(summary, "application region "+region)
+			} else {
+				summary = append(summary, "operator placement")
+			}
 			for _, stage := range entry.Targets {
 				summary = append(summary, stage+" -> "+entry.Environments[stage])
 			}
@@ -183,7 +196,7 @@ func siteOptions(command string, args []string, stderr io.Writer) (options, erro
 }
 
 func runSite(command string, o options, out io.Writer, openTarget targetOpener) (int, error) {
-	hub, err := config.LoadPlatform(o.platform)
+	hub, err := loadWorkloadPlatform(o.platform)
 	if err != nil {
 		return 2, err
 	}
@@ -356,4 +369,15 @@ Run jaws <group> --help for group commands.`
 		fmt.Fprintf(stderr, "unknown command group %q\n%s\n", args[0], usage)
 		return 2
 	}
+}
+
+func loadWorkloadPlatform(path string) (*config.Platform, error) {
+	p, err := config.LoadPlatform(path)
+	if err != nil {
+		return nil, err
+	}
+	if err = p.BindManagement(os.Getenv("JAWS_VERIFIED_MANAGEMENT_ACCOUNT_ID")); err != nil {
+		return nil, err
+	}
+	return p, nil
 }

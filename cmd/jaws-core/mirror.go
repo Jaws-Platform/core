@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/Jaws-Platform/core/internal/config"
 	"github.com/Jaws-Platform/core/internal/provider/gitblobs"
 	"github.com/Jaws-Platform/core/internal/provider/local"
 	"github.com/Jaws-Platform/core/internal/provider/s3"
@@ -53,7 +52,7 @@ func runMirror(ctx context.Context, args []string, out, stderr io.Writer) error 
 	if err := local.CheckRecordLocation(*plan, "plan", *source); err != nil {
 		return err
 	}
-	hub, err := config.LoadPlatform(*platform)
+	hub, err := loadWorkloadPlatform(*platform)
 	if err != nil {
 		return err
 	}

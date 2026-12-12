@@ -24,6 +24,9 @@ func expand(policy config.WorkforcePolicy, binding Binding, actual Snapshot) (*e
 		actual.InstanceARN != binding.InstanceARN || actual.StoreID != binding.StoreID || actual.RootID == "" {
 		return nil, fmt.Errorf("AWS observation does not match the bound organization, root or Identity Center")
 	}
+	if err := policy.CheckManagement(actual.ManagementID); err != nil {
+		return nil, err
+	}
 	for _, label := range slices.Sorted(maps.Keys(binding.PermissionSets)) {
 		if actual.PermissionSets[label] != binding.PermissionSets[label] {
 			return nil, fmt.Errorf("permission set %q requires a verified ARN, policy, session duration and ownership binding", label)

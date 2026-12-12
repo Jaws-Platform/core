@@ -8,6 +8,14 @@
 
 JAWS Core validates platform and project HCL declarations against the pinned JAWS contract. It previews and applies governed requests for private buckets and publishes site changes to a local directory or a bound S3 origin with CloudFront. For container services, it resolves the enrolled route, prepares the Tooling installation and checks dedicated workload hosts.
 
+## Application placement in Contract 0.16.0
+
+This reader requires the matching Contract schemas. During local qualification use a Go workspace with Core as its only main module and a local replacement for the Contract module. Pin and verify the published dependency before releasing Core.
+
+Run `jaws-core validate --platform platform.hcl --print` to inspect the nested enrollment and effective environment kinds. Review with `--project` and the exact matching project declarations to check grants and see shared account references. The ordered active accounts supply placement, each project selects a subset, and each pipeline chooses its complete release route.
+
+When a verified Organizations management ID is available, the trusted operator supplies it as `JAWS_VERIFIED_MANAGEMENT_ACCOUNT_ID` in the Core process environment. Never source this value from a submitting project. It adds a physical exclusion and rejects inconsistent registrations. Contacts and workforce also check the observed management ID. Tooling and management accounts are excluded from workload destinations even for operator publications and mirrors. Keep the previous pinned readers for existing work and regenerate reviews when the policy revision changes.
+
 ## Install the CLI
 
 Release archives support ARM64 (including Apple Silicon) and x86-64 (Intel/AMD, named `amd64` in the archives) on macOS and Linux. The [public Homebrew tap](https://github.com/Jaws-Platform/homebrew-tap) packages both macOS builds. The preview below runs with the installed binary and local files.

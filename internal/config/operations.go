@@ -29,7 +29,7 @@ type serviceGrant struct {
 }
 
 func (p *Platform) checkEnrollment(project string, entry projectBinding, services map[serviceTarget]serviceGrant) error {
-	field := "project." + project
+	field := p.projectPath(project)
 	for _, alias := range entry.Pipelines {
 		if err := p.checkPipeline(field+".pipelines", operationBinding{Pipeline: alias}, entry, "", services); err != nil {
 			return err
@@ -72,6 +72,9 @@ func (p *Platform) checkPipeline(field string, binding operationBinding, entry p
 	case "container-service":
 		if len(entry.ImageSources) == 0 {
 			return p.problem(field, "service releases require an approved image source")
+		}
+		if err := p.checkRoute(field, entry, pipe); err != nil {
+			return err
 		}
 		route := make([]routeStage, 0, len(pipe.Stages))
 		seen := map[string]bool{}

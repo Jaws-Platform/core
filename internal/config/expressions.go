@@ -64,7 +64,7 @@ type localValue struct {
 
 // evaluateLocals reads every locals block across the platform files, orders
 // them by their references and evaluates each once.
-func evaluateLocals(files []*declaration) (*hcl.EvalContext, error) {
+func evaluateLocals(files []*declaration, symbols map[string]cty.Value) (*hcl.EvalContext, error) {
 	defs := map[string]localValue{}
 	for _, f := range files {
 		for _, block := range f.file.Blocks {
@@ -86,7 +86,7 @@ func evaluateLocals(files []*declaration) (*hcl.EvalContext, error) {
 	}
 	deps := map[string][]string{}
 	for _, name := range slices.Sorted(maps.Keys(defs)) {
-		refs, err := checkExpression(defs[name].expr, "local."+name, func(ref string) bool { _, ok := defs[ref]; return ok })
+		refs, err := checkExpression(defs[name].expr, "local."+name, func(ref string) bool { _, ok := defs[ref]; return ok }, symbols != nil)
 		if err != nil {
 			return nil, err
 		}
@@ -97,6 +97,7 @@ func evaluateLocals(files []*declaration) (*hcl.EvalContext, error) {
 		Variables: map[string]cty.Value{"local": cty.EmptyObjectVal},
 		Functions: map[string]function.Function{},
 	}
+	maps.Copy(ctx.Variables, symbols)
 	values := map[string]cty.Value{}
 	state := map[string]int{} // 1 while visiting, 2 once evaluated
 	var stack []string
@@ -122,6 +123,11 @@ func evaluateLocals(files []*declaration) (*hcl.EvalContext, error) {
 		}
 		stack = stack[:len(stack)-1]
 		ctx.Variables["local"] = cty.ObjectVal(values)
+		if symbols != nil {
+			if err := checkComputedKeys(defs[name].expr, ctx, "local."+name); err != nil {
+				return err
+			}
+		}
 		v, diags := defs[name].expr.Value(ctx)
 		if diags.HasErrors() {
 			return diagnosticProblem(diags, "local."+name)
@@ -142,9 +148,9 @@ func evaluateLocals(files []*declaration) (*hcl.EvalContext, error) {
 	return ctx, nil
 }
 
-// checkExpression rejects function calls and references to anything other
-// than a defined local value. It returns the referenced local names, sorted.
-func checkExpression(expr hclsyntax.Expression, field string, defined func(string) bool, iterators ...string) ([]string, error) {
+// checkExpression checks local dependencies, active iterators and the two
+// reserved reference namespaces. It returns local dependencies in lexical order.
+func checkExpression(expr hclsyntax.Expression, field string, defined func(string) bool, typed bool, iterators ...string) ([]string, error) {
 	var err error
 	hclsyntax.VisitAll(expr, func(node hclsyntax.Node) hcl.Diagnostics {
 		if err != nil {
@@ -152,19 +158,19 @@ func checkExpression(expr hclsyntax.Expression, field string, defined func(strin
 		}
 		switch n := node.(type) {
 		case *hclsyntax.FunctionCallExpr:
-			err = rangeProblem(n.NameRange, field, "functions are not supported in contract 0.15.0; found %s()", n.Name)
+			err = rangeProblem(n.NameRange, field, "functions are not supported in platform declarations; found %s()", n.Name)
 		case *hclsyntax.ObjectConsExpr:
-			seen := map[string]bool{}
+			seen := map[string]hcl.Range{}
 			for _, item := range n.Items {
 				key, diags := item.KeyExpr.Value(nil)
 				if diags.HasErrors() || !key.IsKnown() || key.IsNull() || key.Type() != cty.String {
 					continue
 				}
-				if seen[key.AsString()] {
-					err = rangeProblem(item.KeyExpr.Range(), fieldPath(field, key.AsString()), "duplicate field")
+				if first, exists := seen[key.AsString()]; exists {
+					err = rangeProblem(item.KeyExpr.Range(), fieldPath(field, key.AsString()), "duplicate field, first declared at %s", first)
 					return nil
 				}
-				seen[key.AsString()] = true
+				seen[key.AsString()] = item.KeyExpr.Range()
 			}
 		}
 		return nil
@@ -174,6 +180,12 @@ func checkExpression(expr hclsyntax.Expression, field string, defined func(strin
 	}
 	refs := map[string]bool{}
 	for _, tr := range expr.Variables() {
+		if typed && (tr.RootName() == "account" || tr.RootName() == "environment") {
+			if len(tr) != 2 {
+				return nil, rangeProblem(tr.SourceRange(), field, "expected a single literal selector on %s", tr.RootName())
+			}
+			continue
+		}
 		if slices.Contains(iterators, tr.RootName()) {
 			continue
 		}
@@ -213,7 +225,11 @@ func diagnosticProblem(diags hcl.Diagnostics, field string) error {
 }
 
 // value evaluates one attribute and converts it to the shapes literal returns.
-func (d *declaration) value(expr hclsyntax.Expression, field string) (any, error) {
+func (d *declaration) value(expr hclsyntax.Expression, field, parent, attr string) (any, error) {
+	path, err := d.referencePath(expr, field, parent, attr)
+	if err != nil {
+		return nil, err
+	}
 	d.positions[field] = expr.Range()
 	v, err := d.evaluate(expr, field)
 	if err != nil {
@@ -225,7 +241,7 @@ func (d *declaration) value(expr hclsyntax.Expression, field string) (any, error
 	if len(expr.Variables()) > 0 {
 		d.computed[field] = true
 	}
-	return d.normalize(v, field)
+	return d.normalize(v, field, path)
 }
 
 func (d *declaration) evaluate(expr hclsyntax.Expression, field string) (cty.Value, error) {
@@ -235,8 +251,13 @@ func (d *declaration) evaluate(expr hclsyntax.Expression, field string) (cty.Val
 	}
 	if _, err := checkExpression(expr, field, func(name string) bool {
 		return locals.Variables["local"].Type().HasAttribute(name)
-	}, d.iterators...); err != nil {
+	}, d.typed, d.iterators...); err != nil {
 		return cty.NilVal, err
+	}
+	if d.typed {
+		if err := checkComputedKeys(expr, d.eval, field); err != nil {
+			return cty.NilVal, err
+		}
 	}
 	v, diags := expr.Value(d.eval)
 	if diags.HasErrors() {
@@ -303,7 +324,7 @@ func (d *declaration) dynamic(block *hclsyntax.Block, prefix string, allowed []s
 		}
 		iterator = tr.RootName()
 	}
-	if iterator == "local" || slices.Contains(d.iterators, iterator) {
+	if d.typed && (iterator == "account" || iterator == "environment") || iterator == "local" || slices.Contains(d.iterators, iterator) {
 		return at(block.TypeRange, "iterator %s is already in use; set iterator to another name", iterator)
 	}
 	collection, err := d.evaluate(each.Expr, field+".for_each")
@@ -338,7 +359,7 @@ func (d *declaration) dynamic(block *hclsyntax.Block, prefix string, allowed []s
 	return nil
 }
 
-func (d *declaration) normalize(v cty.Value, field string) (any, error) {
+func (d *declaration) normalize(v cty.Value, field string, path []string) (any, error) {
 	if !v.IsWhollyKnown() {
 		return nil, d.problem(field, "value is not known")
 	}
@@ -346,6 +367,12 @@ func (d *declaration) normalize(v cty.Value, field string) (any, error) {
 		return nil, d.problem(field, "null is only allowed as an attribute or object field value")
 	}
 	ty := v.Type()
+	if ns := expectedReference(path); d.typed && ns != "" {
+		if ty != referenceType || v.EncapsulatedValue().(*reference).namespace != ns {
+			return nil, d.problem(field, "expected %s reference", ns)
+		}
+		return v.EncapsulatedValue().(*reference).name, nil
+	}
 	switch {
 	case ty == cty.String:
 		return v.AsString(), nil
@@ -365,7 +392,7 @@ func (d *declaration) normalize(v cty.Value, field string) (any, error) {
 			if elem.IsNull() {
 				return nil, d.problem(child, "null is only allowed as an attribute or object field value")
 			}
-			item, err := d.normalize(elem, child)
+			item, err := d.normalize(elem, child, append(path, strconv.Itoa(i)))
 			if err != nil {
 				return nil, err
 			}
@@ -380,7 +407,7 @@ func (d *declaration) normalize(v cty.Value, field string) (any, error) {
 				continue
 			}
 			child := fieldPath(field, key.AsString())
-			item, err := d.normalize(elem, child)
+			item, err := d.normalize(elem, child, append(path, key.AsString()))
 			if err != nil {
 				return nil, err
 			}
