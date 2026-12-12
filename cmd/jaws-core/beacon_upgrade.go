@@ -35,6 +35,10 @@ type beaconUpgradeProviders struct {
 func openBeaconUpgrade() beaconUpgradeProviders {
 	github := beaconinstall.NewGitHub()
 	return beaconUpgradeProviders{resolve: github.Resolve, open: func(ctx context.Context, service arn.ARN, log func(string, ...any)) (beaconInstallation, error) {
+		source, err := beaconImageSource(github, os.Getenv(beaconinstall.PublicRegistryVariable), log)
+		if err != nil {
+			return beaconInstallation{}, err
+		}
 		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(service.Region))
 		if err != nil {
 			return beaconInstallation{}, fmt.Errorf("load AWS configuration: %w", err)
@@ -51,8 +55,23 @@ func openBeaconUpgrade() beaconUpgradeProviders {
 		if err != nil {
 			return beaconInstallation{}, err
 		}
-		return beaconInstallation{account, service.Region, runtime.Installation, runtime, beaconinstall.NewRegistry(cfg, account, github, log)}, nil
+		return beaconInstallation{account, service.Region, runtime.Installation, runtime, beaconinstall.NewRegistry(cfg, account, source, log)}, nil
 	}}
+}
+
+// beaconImageSource reads images from JAWS's ECR Public registry when one is
+// named, falling back to the release archives, and from the archives otherwise.
+func beaconImageSource(github *beaconinstall.GitHub, registry string, log func(string, ...any)) (interface {
+	Fetch(context.Context, string, beaconupgrade.Archive) (string, error)
+}, error) {
+	if registry == "" {
+		return github, nil
+	}
+	public, err := beaconinstall.NewPublic(registry)
+	if err != nil {
+		return nil, err
+	}
+	return beaconinstall.Fallback{First: public, Second: github, Log: log}, nil
 }
 
 func beaconUpgrade(ctx context.Context, args []string, out, stderr io.Writer, providers beaconUpgradeProviders) error {

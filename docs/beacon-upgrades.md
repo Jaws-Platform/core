@@ -58,3 +58,5 @@ Use the AWS SDK credential chain with a role in the Tooling account. The preview
 | CloudWatch Logs | `logs:FilterLogEvents` | The task's log group |
 
 The command also reads the public Beacon release from `api.github.com` and `github.com`. Set `GITHUB_TOKEN` if your network shares a rate-limited address.
+
+Beacon releases also push the same images, with the same digests, to JAWS's ECR Public registry. Set `JAWS_BEACON_PUBLIC_REGISTRY` to that registry (`public.ecr.aws/<alias>`) to copy the images from there, anonymously, instead of downloading the release archives. Every blob is checked against the manifest digest the release published. If the registry does not serve an image, the command says so and uses the release archive.
