@@ -22,7 +22,7 @@ type Platform struct {
 	Tooling                 string                 `json:"tooling_account"`
 	WorkforcePolicy
 	Contacts     ContactPolicy               `json:"-"`
-	Profiles     map[string]struct{}         `json:"profile"`
+	Profiles     map[string]computeProfile   `json:"profile"`
 	Sites        map[string]siteRegistration `json:"site"`
 	Pipelines    map[string]pipeline         `json:"pipeline"`
 	Offerings    map[string]offering         `json:"infrastructure"`
@@ -62,6 +62,7 @@ type application struct {
 }
 
 type projectBinding struct {
+	gpuAccess
 	Application       string
 	Targets           []string
 	Repository, Site  string
@@ -86,6 +87,7 @@ type gate struct {
 }
 
 type pipeline struct {
+	gpuPipeline
 	Workload, Profile, Evaluation string
 	GithubEnvironment             string   `json:"github_environment"`
 	Inputs                        []string `json:"project_inputs"`
@@ -373,7 +375,7 @@ func (p pipeline) checkInput(key string, value any) error {
 			return nil
 		}
 		fallthrough
-	case "entrypoint", "manifest", "audit_file", "settings", "openings", "acceptance_test", "dockerfile", "smoke_test":
+	case "entrypoint", "restore_test", "fixture", "manifest", "audit_file", "settings", "openings", "acceptance_test", "dockerfile", "smoke_test":
 		return artifact.ValidateKey(selected[0])
 	default:
 		return nil

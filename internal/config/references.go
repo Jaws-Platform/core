@@ -15,7 +15,7 @@ import (
 const applicationVersion = "0.16.0"
 
 func typedVersion(version any) bool {
-	return version == applicationVersion || version == "0.17.0" || version == "0.18.0" || version == "0.19.0"
+	return version == applicationVersion || version == "0.17.0" || version == "0.18.0" || version == "0.19.0" || version == "0.20.0"
 }
 
 // A capsule cannot be forged with an HCL object or converted from a string.
@@ -79,7 +79,7 @@ func referenceSymbols(files []*declaration) (map[string]cty.Value, error) {
 
 // The path is structural. Dots in project IDs must never select another field.
 func expectedReference(path []string) string {
-	if len(path) == 2 && path[0] == "account" && path[1] == "environment" {
+	if len(path) == 2 && (path[0] == "account" || path[0] == "pipeline") && path[1] == "environment" {
 		return "environment"
 	}
 	if len(path) < 3 || path[0] != "application" {
