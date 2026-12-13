@@ -8,6 +8,13 @@
   "bump-patch-for-minor-pre-major": false,
   "pull-request-title-pattern": "chore(release): release${component} ${version}",
   "packages": {
-    ".": {}
+    ".": {
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": ".github/workflows/container-release.yml"
+        }
+      ]
+    }
   }
 }

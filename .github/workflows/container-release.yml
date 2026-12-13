@@ -1,0 +1,183 @@
+name: Container release
+
+# Reusable release pipeline for a container-service deployment. The project
+# declaration names the Dockerfile and the offline smoke test; this workflow
+# builds one linux/amd64 OCI archive, runs the smoke test against it and, when
+# the caller asks for it, publishes that exact digest and submits it to Beacon.
+# See docs/container-release.md.
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: Project declaration, or a directory to discover it in (project.hcl or .jaws/project.hcl)
+        type: string
+        default: .
+      deployment:
+        description: Deployment whose inputs drive the build
+        type: string
+        default: release
+      publish:
+        description: Publish and submit the verified image (default branch only)
+        type: boolean
+        default: false
+    secrets:
+      binding:
+        description: Owner-reviewed CI binding JSON for the publish-image action
+        required: false
+    outputs:
+      digest:
+        description: Image digest built and checked by this run
+        value: ${{ jobs.build.outputs.digest }}
+      release-id:
+        description: Beacon release ID when the image was published
+        value: ${{ jobs.publish.outputs.release-id }}
+
+permissions: {}
+
+env:
+  JAWS_CORE_VERSION: v0.30.0 # x-release-please-version
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.archive.outputs.artifact-id }}
+      digest: ${{ steps.image.outputs.digest }}
+      archive-sha256: ${{ steps.image.outputs.archive-sha256 }}
+      evidence: ${{ steps.smoke.outputs.evidence }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &install_core
+        name: Install the matching JAWS Core client
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="jaws-core-${JAWS_CORE_VERSION}-linux-amd64.tar.gz"
+          core="$(mktemp -d "$RUNNER_TEMP/jaws-core.XXXXXX")"
+          cd "$core"
+          base="https://github.com/Jaws-Platform/core/releases/download/${JAWS_CORE_VERSION}"
+          curl -fsSL --retry 3 -o "$archive" "$base/$archive"
+          curl -fsSL --retry 3 -o SHA256SUMS "$base/SHA256SUMS"
+          grep -E "  ${archive}\$" SHA256SUMS | sha256sum --check --strict
+          tar -xzf "$archive" jaws
+          printf '%s\n' "$core" >> "$GITHUB_PATH"
+      - name: Read the build inputs from the project declaration
+        id: inputs
+        env:
+          PROJECT: ${{ inputs.project }}
+          DEPLOYMENT: ${{ inputs.deployment }}
+        run: |
+          set -euo pipefail
+          inputs="$(jaws core inputs --project "$PROJECT" --deployment "$DEPLOYMENT")"
+          printf 'dockerfile=%s\n' "$(jq -er .dockerfile <<<"$inputs")" >> "$GITHUB_OUTPUT"
+          printf 'smoke-test=%s\n' "$(jq -er .smoke_test <<<"$inputs")" >> "$GITHUB_OUTPUT"
+      - name: Install image tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+          docker buildx create --driver docker-container --use
+      - name: Build one linux/amd64 OCI archive
+        id: image
+        env:
+          DOCKERFILE: ${{ steps.inputs.outputs.dockerfile }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/candidate"
+          mkdir -p "$out"
+          docker buildx build --platform linux/amd64 --provenance=mode=min \
+            --file "$DOCKERFILE" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --metadata-file "$out/build.json" \
+            --output "type=oci,dest=$out/image.oci.tar" \
+            "$(dirname "$DOCKERFILE")"
+          printf 'digest=%s\n' "$(jq -er '."containerimage.digest"' "$out/build.json")" >> "$GITHUB_OUTPUT"
+          printf 'archive-sha256=%s\n' "$(sha256sum "$out/image.oci.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Run the project's smoke test against the exact image
+        id: smoke
+        env:
+          SMOKE_TEST: ${{ steps.inputs.outputs.smoke-test }}
+          JAWS_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/candidate"
+          export JAWS_IMAGE_ARCHIVE="$out/image.oci.tar"
+          export JAWS_IMAGE="jaws-candidate:${GITHUB_RUN_ID}"
+          export JAWS_EVIDENCE="$out/evidence.json"
+          skopeo copy --quiet "oci-archive:$JAWS_IMAGE_ARCHIVE" "docker-daemon:$JAWS_IMAGE"
+          "./$SMOKE_TEST"
+          if [[ -s "$JAWS_EVIDENCE" ]]; then
+            printf 'evidence=sha256:%s\n' "$(sha256sum "$JAWS_EVIDENCE" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Keep the checked image for publication
+        id: archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: jaws-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate/image.oci.tar
+            ${{ runner.temp }}/candidate/evidence.json
+          if-no-files-found: error
+          retention-days: ${{ inputs.publish && 14 || 1 }}
+          compression-level: 0
+
+  publish:
+    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+    outputs:
+      release-id: ${{ steps.publication.outputs.release-id }}
+    steps:
+      - *install_core
+      - name: Fetch the publishing action of the same Core release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Jaws-Platform/core
+          ref: ${{ env.JAWS_CORE_VERSION }}
+          path: .jaws-core
+          persist-credentials: false
+          sparse-checkout: .github/actions/publish-image
+      - name: Install skopeo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/candidate
+          merge-multiple: true
+      - name: Check the image after transfer
+        env:
+          EXPECTED_ARCHIVE: ${{ needs.build.outputs.archive-sha256 }}
+          EXPECTED_EVIDENCE: ${{ needs.build.outputs.evidence }}
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/candidate"
+          test "$(sha256sum "$candidate/image.oci.tar" | cut -d' ' -f1)" = "$EXPECTED_ARCHIVE"
+          if [[ -n "$EXPECTED_EVIDENCE" ]]; then
+            test "sha256:$(sha256sum "$candidate/evidence.json" | cut -d' ' -f1)" = "$EXPECTED_EVIDENCE"
+          fi
+      - name: Publish and submit the checked image
+        id: publication
+        uses: ./.jaws-core/.github/actions/publish-image
+        with:
+          binding: ${{ secrets.binding }}
+          archive: ${{ runner.temp }}/candidate/image.oci.tar
+          tag: ci-${{ github.run_id }}
+          digest: ${{ needs.build.outputs.digest }}
+          evidence-digest: ${{ needs.build.outputs.evidence }}
+          request-id: ${{ github.event.repository.name }}-ci-${{ github.run_id }}
+      - name: Record the release
+        env:
+          IMAGE_DIGEST: ${{ steps.publication.outputs.digest }}
+          RELEASE_ID: ${{ steps.publication.outputs.release-id }}
+        run: printf 'Image %s\n\nBeacon release %s\n' "$IMAGE_DIGEST" "$RELEASE_ID" >> "$GITHUB_STEP_SUMMARY"
