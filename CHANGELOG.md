@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.0](https://github.com/Jaws-Platform/core/compare/v0.32.0...v0.33.0) (2026-12-13)
+
+
+### Features
+
+* **cli:** apply approved member account contact changes ([#93](https://github.com/Jaws-Platform/core/issues/93)) ([8413fe7](https://github.com/Jaws-Platform/core/commit/8413fe7744d0dbcbac8ea2e82990e827be8c76eb))
+
 ## [0.32.0](https://github.com/Jaws-Platform/core/compare/v0.31.0...v0.32.0) (2026-12-13)
 
 
