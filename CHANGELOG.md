@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/Jaws-Platform/core/compare/v0.29.0...v0.30.0) (2026-12-13)
+
+
+### Features
+
+* **cli:** read beacon images from the jaws public registry by default ([#85](https://github.com/Jaws-Platform/core/issues/85)) ([9846fea](https://github.com/Jaws-Platform/core/commit/9846feaa8ab6b9fc321393f7fd1e5c42ccdec690))
+
 ## [0.29.0](https://github.com/Jaws-Platform/core/compare/v0.28.0...v0.29.0) (2026-12-13)
 
 
