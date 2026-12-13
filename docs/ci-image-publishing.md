@@ -43,6 +43,8 @@ permissions:
     request-id: ci-${{ github.run_id }}-service
 ```
 
+Set the optional `project` and `deployment` inputs to what the declaration names. The action then refuses a binding issued for anything else before it requests credentials.
+
 Use `steps.release.outputs.release-id` when linking the build to the release. For a job that measures the final image, use the same action in `publish` mode, run the measurement on the verified digest, then call the action in `submit` mode with the same tag and digest and the optional `evidence-digest`. The evidence digest is an audit reference. The relevant gate still requires an authorized evidence issuer.
 
 ## Other CI runners

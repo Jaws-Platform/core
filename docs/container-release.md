@@ -1,33 +1,33 @@
 # Release a container service from CI
 
-A `container-service` pipeline that delegates `dockerfile` and `smoke_test` (Contract 0.18.0) lets a project hand its build, check and publication to one reusable workflow. The project keeps a Dockerfile and its tests. The platform owns the pipeline.
+A `container-service` pipeline that delegates `dockerfile` (Contract 0.19.0) lets a project hand its build, check and publication to one reusable workflow. The project keeps a Dockerfile. The platform owns the pipeline.
 
 ## What the project keeps
 
 ```hcl
 deployment "release" {
-  inputs = {
-    dockerfile      = "Dockerfile"
-    smoke_test      = "tests/smoke.sh"
-    acceptance_test = "tests/acceptance.py"
-  }
+  inputs = { dockerfile = "Dockerfile" }
 }
 ```
 
-| Input | Runs | Checks |
-| --- | --- | --- |
-| `dockerfile` | Once per run | Built for linux/amd64 from the Dockerfile's directory into one OCI archive. That archive is the image that is published and promoted. |
-| `smoke_test` | In CI, before publication | The built image, offline. Commit it as an executable. A nonzero exit stops the run. |
-| `acceptance_test` | After each deployment | The deployed service in that stage, for each `test = "project.acceptance_test"` gate. |
+The workflow builds the Dockerfile's directory for linux/amd64 into one OCI archive. That archive is the image that is published and promoted.
 
-The smoke test runs from the repository root with these variables:
+The image names one command that knows whether the service works:
 
-| Variable | Value |
-| --- | --- |
-| `JAWS_IMAGE` | Local Docker tag of the built image |
-| `JAWS_IMAGE_ARCHIVE` | Path to the OCI archive |
-| `JAWS_IMAGE_DIGEST` | Image digest from the build |
-| `JAWS_EVIDENCE` | Optional output path. A JSON record written here travels with the image and its digest is submitted as `evidence-digest`. |
+```dockerfile
+LABEL io.github.jaws-platform.check.v1='["/app/check","--offline"]'
+```
+
+Exit code 0 passes. Anything else, a missing label or 45 seconds without an exit stops the run before publication. Write what went wrong to standard error: the job summary shows the last 4 KB of it. The command runs in a new container of the image with `JAWS_CHECK=build`, no network, no added privileges, 2 GiB of memory and a 64 MiB `/tmp`. The service itself is not started. The [Contract specification](https://github.com/Jaws-Platform/contract/blob/main/docs/image-check.md) covers the label, the limits, the result record and the check on a deployed stage.
+
+Run the same check on your own machine:
+
+```sh
+docker build --platform linux/amd64 --tag service:candidate .
+jaws core check --image service:candidate
+```
+
+Any CI system can do the same. `--digest` and `--result FILE` write the record whose digest is submitted with the image, and `--summary FILE` appends Markdown. The command exits 1 when the check fails and 2 when it could not run.
 
 ## Call the workflow
 
@@ -49,6 +49,12 @@ jobs:
       binding: ${{ secrets.JAWS_CI_BINDING }}
 ```
 
-`project` defaults to the repository root, where Core discovers `project.hcl` or `.jaws/project.hcl`, and `deployment` defaults to `release`. Pull requests build and smoke test only. Publication runs only when `publish` is true on the default branch. It re-checks the archive after transfer, then uses the [publishing action](ci-image-publishing.md) of the same Core release with the owner's CI binding. The tag is `ci-<run ID>` and the request ID `<repository>-ci-<run ID>`, so a retried job reuses both.
+`project` defaults to the repository root, where Core discovers `project.hcl` or `.jaws/project.hcl`, and `deployment` defaults to `release`. Pull requests build and check only. Publication runs only when `publish` is true on the default branch. It re-checks the archive after transfer, then uses the [publishing action](ci-image-publishing.md) of the same Core release with the owner's CI binding. The tag is `ci-<run ID>` and the request ID `<repository>-ci-<run ID>`, so a retried job reuses both.
 
-The workflow builds the Core client and uses the publishing action from the same Core commit it was called at, read from the run's OIDC token, so the caller must grant `id-token: write`. Pin the workflow by tag or commit. `jaws core inputs --project PATH --deployment NAME` prints the build inputs it reads; it checks the project schema and paths but not the platform, which Beacon enforces at submission.
+The job that runs project code holds no identity token. The caller grants `id-token: write` for the publish job, which never checks out the project. Pull requests from forks build and check with a read-only token and no secrets. To review a fork's changes before they run, require approval for outside contributors in the repository's Actions settings.
+
+The workflow builds the Core client and uses the publishing action from the same Core commit it was called at. Pin the workflow by tag or commit. `jaws core inputs --project PATH --deployment NAME` prints what the workflow reads from the declaration. It checks the project schema and the Dockerfile path but has no platform file, so it cannot tell whether the owner delegated the build. Publication stops when the binding names another project or deployment.
+
+## What a passing check proves
+
+The check result is reported by the project's CI. Beacon stores its digest as an audit reference and does not verify that this workflow produced it. The platform can rely on the result only where the publisher role's trust names this workflow at an exact commit.

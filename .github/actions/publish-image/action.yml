@@ -4,6 +4,12 @@ inputs:
   binding:
     description: JSON from owner-reviewed CI enrollment
     required: true
+  project:
+    description: Project the declaration names. Refuses a binding for another project.
+    required: false
+  deployment:
+    description: Deployment being released. Refuses a binding for another deployment.
+    required: false
   mode:
     description: publish-submit, publish, or submit
     default: publish-submit
@@ -40,7 +46,13 @@ runs:
       shell: bash
       env:
         JAWS_CI_BINDING: ${{ inputs.binding }}
-      run: python3 "$GITHUB_ACTION_PATH/publish.py" binding
+        JAWS_CI_PROJECT: ${{ inputs.project }}
+        JAWS_CI_DEPLOYMENT: ${{ inputs.deployment }}
+      run: |
+        args=()
+        if [[ -n "$JAWS_CI_PROJECT" ]]; then args+=(--project="$JAWS_CI_PROJECT"); fi
+        if [[ -n "$JAWS_CI_DEPLOYMENT" ]]; then args+=(--deployment="$JAWS_CI_DEPLOYMENT"); fi
+        python3 "$GITHUB_ACTION_PATH/publish.py" binding "${args[@]}"
     - name: Get short-lived publisher credentials
       id: aws
       uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2

@@ -45,6 +45,13 @@ class PublishTest(unittest.TestCase):
             publish_image.publish(self.target, "candidate", self.digest, self.archive)
         self.assertTrue(any("copy" in args for args in self.commands))
 
+    def test_refuses_a_binding_for_another_declaration(self):
+        publish_image.require_declared(self.target, "weather", "service")
+        publish_image.require_declared(self.target, None, "")
+        for project, deployment, field in (("climate", "service", "project"), ("weather", "release", "deployment")):
+            with self.assertRaisesRegex(publish_image.PublishError, f"different {field}"):
+                publish_image.require_declared(self.target, project, deployment)
+
     def test_resumes_same_immutable_tag_without_copy(self):
         with patch.object(publish_image, "invoke", self.invoke), patch.object(
             publish_image, "observed_digest", return_value=self.digest

@@ -4,48 +4,42 @@ import (
 	"github.com/Jaws-Platform/core/internal/artifact"
 )
 
-// containerBuildInputs are the repository paths a release workflow reads
+// ContainerBuild is what a release workflow reads from a project declaration
 // before the platform has reviewed the project.
-var containerBuildInputs = []string{"dockerfile", "smoke_test", "acceptance_test"}
+type ContainerBuild struct {
+	Project    string `json:"project"`
+	Deployment string `json:"deployment"`
+	Dockerfile string `json:"dockerfile"`
+}
 
-// ReadContainerInputs reads one deployment's build inputs from a project
-// declaration without a platform. The schema and path checks apply, but
-// delegation and enrollment are checked again by the platform at submission.
-func ReadContainerInputs(path, deployment string) (map[string]string, error) {
+// ReadContainerBuild reads one deployment's build inputs without a platform.
+// The schema and path checks apply. Nothing here checks that the owner
+// delegated the build or enrolled the project.
+func ReadContainerBuild(path, deployment string) (ContainerBuild, error) {
+	var build ContainerBuild
 	d, err := readDeclaration(path, "project")
 	if err != nil {
-		return nil, err
+		return build, err
 	}
 	if err := d.validate("project"); err != nil {
-		return nil, err
+		return build, err
 	}
 	proj := new(Project)
 	if err := d.decode(proj); err != nil {
-		return nil, err
+		return build, err
 	}
 	proj.declaration = d
 	op, ok := proj.Deployment[deployment]
 	if !ok {
-		return nil, proj.problem("deployment", "no deployment %q", deployment)
+		return build, proj.problem("deployment", "no deployment %q", deployment)
 	}
-	inputs := map[string]string{}
-	for _, key := range containerBuildInputs {
-		value, ok := op.Inputs[key]
-		if !ok {
-			continue
-		}
-		where := "deployment." + deployment + ".inputs." + key
-		str, ok := value.(string)
-		if !ok {
-			return nil, proj.problem(where, "expected a string")
-		}
-		if err := artifact.ValidateKey(str); err != nil {
-			return nil, proj.problem(where, "%v", err)
-		}
-		inputs[key] = str
+	where := "deployment." + deployment + ".inputs"
+	dockerfile, _ := op.Inputs["dockerfile"].(string)
+	if dockerfile == "" {
+		return build, proj.problem(where, "expected a dockerfile input")
 	}
-	if inputs["dockerfile"] == "" || inputs["smoke_test"] == "" {
-		return nil, proj.problem("deployment."+deployment+".inputs", "expected dockerfile and smoke_test inputs")
+	if err := artifact.ValidateKey(dockerfile); err != nil {
+		return build, proj.problem(where+".dockerfile", "%v", err)
 	}
-	return inputs, nil
+	return ContainerBuild{Project: proj.Name, Deployment: deployment, Dockerfile: dockerfile}, nil
 }

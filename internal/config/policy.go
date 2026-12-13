@@ -220,7 +220,7 @@ func (p *Platform) checkGates(reviewed map[string]*Project) error {
 		for _, stage := range pipe.Stages {
 			for _, steps := range [][]gate{stage.Before, stage.After} {
 				for _, step := range steps {
-					if step.Test != "" && !slices.Contains(pipe.Inputs, "acceptance_test") {
+					if step.Test == "project.acceptance_test" && !slices.Contains(pipe.Inputs, "acceptance_test") {
 						return p.problem(field, "test step requires a delegated acceptance_test")
 					}
 					if step.Evaluation == nil {

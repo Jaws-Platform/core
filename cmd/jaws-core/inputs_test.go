@@ -9,18 +9,14 @@ import (
 func TestInputsPrintsTheContainerBuild(t *testing.T) {
 	dir := t.TempDir()
 	project := filepath.Join(dir, "project.hcl")
-	write(t, project, `contract_version = "0.18.0"
+	write(t, project, `contract_version = "0.19.0"
 project          = "catalog-api"
 
 deployment "release" {
-  inputs = {
-    dockerfile      = "Dockerfile"
-    smoke_test      = "tests/smoke.sh"
-    acceptance_test = "tests/acceptance.py"
-  }
+  inputs = { dockerfile = "build/Dockerfile" }
 }
 `)
-	want := `{"acceptance_test":"tests/acceptance.py","dockerfile":"Dockerfile","smoke_test":"tests/smoke.sh"}` + "\n"
+	want := `{"project":"catalog-api","deployment":"release","dockerfile":"build/Dockerfile"}` + "\n"
 	if got := checkCLI(t, 0, []string{"inputs", "--project", project, "--deployment", "release"}); got != want {
 		t.Fatalf("unexpected inputs: %s", got)
 	}
@@ -33,21 +29,19 @@ deployment "release" {
 	checkCLI(t, 2, []string{"inputs", "--project", project, "--deployment", "publish"}, `no deployment "publish"`)
 	checkCLI(t, 2, []string{"inputs", "--project", project}, "usage: jaws-core inputs")
 
-	write(t, project, `contract_version = "0.18.0"
+	write(t, project, `contract_version = "0.19.0"
 project          = "catalog-api"
 
 deployment "release" {
-  inputs = { dockerfile = "../Dockerfile", smoke_test = "tests/smoke.sh" }
+  inputs = { dockerfile = "../Dockerfile" }
 }
 `)
 	checkCLI(t, 2, []string{"inputs", "--project", project, "--deployment", "release"}, "deployment.release.inputs.dockerfile")
 
-	write(t, project, `contract_version = "0.18.0"
+	write(t, project, `contract_version = "0.19.0"
 project          = "catalog-api"
 
-deployment "release" {
-  inputs = { acceptance_test = "tests/acceptance.py" }
-}
+deployment "release" {}
 `)
-	checkCLI(t, 2, []string{"inputs", "--project", project, "--deployment", "release"}, "expected dockerfile and smoke_test")
+	checkCLI(t, 2, []string{"inputs", "--project", project, "--deployment", "release"}, "expected a dockerfile input")
 }
