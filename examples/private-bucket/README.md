@@ -122,10 +122,10 @@ Use the reviewed operator binding, with an `adopted_configs` entry keyed by bind
 Store the plan beside `source.tfstate`, `normalized-source.tfstate`, `remaining.tfstate`, `adopted.tfstate`, `adopted-plan.json`, `remaining-plan.json`, and `legacy-writer-hold.json`. The original source state must match the independently recovered version. The hold records the source key and version, the legacy role ARN, and the digest of the protected state bucket policy containing the exact old-writer deny. The old and new states must be in the same enrolled versioned state bucket. Grant the executor only the two state keys and their native locks for the handoff.
 
 ```sh
-jaws core bucket adopt-check --platform platform.hcl --project project.hcl \
+jaws core bucket adopt-check --platform "$OWNER/.jaws/platform.hcl" --project .jaws/project.hcl \
   --repository "$REPOSITORY" --operator operator.json --plan adoption-plan.json
 jaws core bucket adoption-digest --plan adoption-plan.json
-jaws core bucket adopt --platform platform.hcl --project project.hcl \
+jaws core bucket adopt --platform "$OWNER/.jaws/platform.hcl" --project .jaws/project.hcl \
   --repository "$REPOSITORY" --operator operator.json --plan adoption-plan.json \
   --signature owner-release.sig
 ```

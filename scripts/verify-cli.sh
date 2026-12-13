@@ -31,14 +31,17 @@ compare() {
     test "$grouped" = "$expected" && test "$legacy" = "$expected"
 }
 
-declarations=(--platform "$fixture/platform/platform.hcl" --project "$fixture/project/docs.hcl")
+declarations=(--platform "$fixture/platform" --project "$fixture/project")
+compare 0 validate --platform "$fixture/platform/.jaws/platform.hcl" --project "$fixture/project/.jaws/project.hcl"
+cp "$work/grouped.out" "$work/explicit"
+compare 0 validate "${declarations[@]}"
+cmp "$work/explicit" "$work/grouped.out"
 preview=(preview "${declarations[@]}" --repository https://github.com/example-org/product-docs
     --deployment publish --inventory "$fixture/inventory.json")
 compare 0 "${preview[@]}" --artifact "$fixture/artifact"
 grep -Fxq $'add\tassets/site.css' "$work/grouped.out"
 grep -Fxq $'overwrite\tindex.html' "$work/grouped.out"
 grep -Fxq $'retain\tretained/notes.txt' "$work/grouped.out"
-compare 0 validate "${declarations[@]}"
 compare 0 validate --help
 compare 0 workforce preview --help
 compare 2 workforce preview

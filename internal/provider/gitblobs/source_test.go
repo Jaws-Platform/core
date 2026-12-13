@@ -32,12 +32,16 @@ func TestSourceReadsOriginalCommittedFiles(t *testing.T) {
 	git("init", "-q")
 	write("docs/a.txt", "reviewed bytes")
 	write("docs-other/a.txt", "excluded similarity")
+	write(".jaws/jaws.hcl", "project declaration")
 	write(".gitattributes", "docs/a.txt export-ignore\n")
 	git("add", ".")
 	git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "reviewed")
 	commit := git("rev-parse", "HEAD")
 	write("docs/a.txt", "different checkout bytes")
 	write("docs/local.txt", "untracked file")
+	if _, err := Open(t.Context(), dir, commit, []string{".jaws/"}); err == nil || !strings.Contains(err.Error(), "reserved .jaws") {
+		t.Fatalf("unexpected mirror result for .jaws: %v", err)
+	}
 	source, err := Open(t.Context(), dir, commit, []string{"docs/"})
 	if err != nil {
 		t.Fatal(err)

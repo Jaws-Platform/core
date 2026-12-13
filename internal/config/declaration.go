@@ -250,11 +250,9 @@ func nestedBlocks(parent string) []string {
 }
 
 // parseDeclaration reads the syntax only. read normalizes it into data.
-func parseDeclaration(path string) (*declaration, error) {
-	if filepath.Ext(path) != ".hcl" {
-		return nil, fmt.Errorf("%s: expected a .hcl declaration", path)
-	}
-	src, err := os.ReadFile(path)
+func parseDeclaration(root *os.Root, name string) (*declaration, error) {
+	path := filepath.Join(root.Name(), name)
+	src, err := readHCL(root, name)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +285,7 @@ type registry struct {
 
 // parseRegistries parses each listed registry file without normalizing it, so
 // local values from every file are known before any attribute is evaluated.
-func (d *declaration) parseRegistries() ([]registry, error) {
+func (d *declaration) parseRegistries(root *os.Root) ([]registry, error) {
 	raw, err := d.header("registries")
 	if raw == nil || err != nil {
 		return nil, err
@@ -296,26 +294,17 @@ func (d *declaration) parseRegistries() ([]registry, error) {
 	if !ok {
 		return nil, d.problem("registries", "expected a list")
 	}
-	root, err := filepath.EvalSymlinks(filepath.Dir(d.path))
-	if err != nil {
-		return nil, err
-	}
+	dir := filepath.Join(filepath.Dir(d.path), "registries")
 	var regs []registry
 	for _, v := range names {
 		name, _ := v.(string)
 		if _, ok := registryBlocks[name]; !ok {
 			return nil, d.problem("registries", "unknown registry %v", v)
 		}
-		path := filepath.Join(root, "registries", name+".hcl")
-		real, err := filepath.EvalSymlinks(path)
-		if err != nil || real != path {
-			return nil, d.problem("registries", "expected a regular file at %s", path)
+		if info, err := root.Lstat("registries"); err != nil || !info.IsDir() {
+			return nil, d.problem("registries", "expected a real directory at %s", dir)
 		}
-		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() {
-			return nil, d.problem("registries", "expected a regular file at %s", path)
-		}
-		reg, err := parseDeclaration(path)
+		reg, err := parseDeclaration(root, filepath.Join("registries", name+".hcl"))
 		if err != nil {
 			return nil, err
 		}
@@ -361,7 +350,12 @@ func platformBlocks() []string {
 }
 
 func readDeclaration(path, typ string) (*declaration, error) {
-	d, err := parseDeclaration(path)
+	root, name, err := openEntry(path, typ)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	d, err := parseDeclaration(root, name)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +370,7 @@ func readDeclaration(path, typ string) (*declaration, error) {
 	if err != nil {
 		return nil, err
 	}
-	regs, err := d.parseRegistries()
+	regs, err := d.parseRegistries(root)
 	if err != nil {
 		return nil, err
 	}

@@ -103,8 +103,8 @@ func runHosting(ctx context.Context, args []string, out, stderr io.Writer, open 
 	f.SetOutput(stderr)
 	f.StringVar(&o.plan, "plan", "", "protected review record")
 	if command != "digest" {
-		f.StringVar(&o.platform, "platform", "", "protected platform HCL")
-		f.StringVar(&o.project, "project", "", "project HCL")
+		f.StringVar(&o.platform, "platform", "", platformHelp)
+		f.StringVar(&o.project, "project", ".", projectHelp)
 		f.StringVar(&o.repo, "repository", "", "authenticated repository URL")
 		f.StringVar(&o.operator, "operator", "", "protected hosting operator bindings JSON")
 		f.StringVar(&o.resource, "resource", "", "logical site resource label")
@@ -141,7 +141,7 @@ func runHosting(ctx context.Context, args []string, out, stderr io.Writer, open 
 		return err
 	}
 	if o.platform == "" || o.project == "" || o.repo == "" || o.operator == "" || o.resource == "" {
-		return errors.New("supply --platform, --project, --repository, --operator and --resource")
+		return errors.New("supply --platform, --repository, --operator and --resource")
 	}
 	hub, err := loadWorkloadPlatform(o.platform)
 	if err != nil {

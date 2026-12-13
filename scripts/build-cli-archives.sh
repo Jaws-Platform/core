@@ -9,16 +9,8 @@ output=$(cd "$output" && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
-fixture="$stage/examples/docs-site"
-contract=github.com/Jaws-Platform/contract
-go mod download "$contract"
-contract_examples=$(go list -m -f '{{.Dir}}/examples' "$contract")
-mkdir -p "$fixture/project"
-cp -R "$contract_examples/platform" examples/docs-site/artifact examples/docs-site/inventory.json "$fixture/"
-cp "$contract_examples/projects/docs.hcl" "$fixture/project/docs.hcl"
-# Go's module cache marks source directories read-only. Normalize the staged
-# copy so the build user can remove it and recipients can edit the fixture.
-chmod -R u+w "$fixture"
+mkdir "$stage/examples"
+bash scripts/stage-docs-site.sh "$stage/examples/docs-site"
 cp LICENSE "$stage/"
 ln -s jaws "$stage/jaws-core"
 

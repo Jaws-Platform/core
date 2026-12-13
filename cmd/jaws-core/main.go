@@ -35,7 +35,9 @@ type options struct {
 	resume                                                                                  bool
 }
 
-const validateUsage = "usage: jaws-core validate --platform FILE {--project FILE [FILE ...] | --print}"
+const platformHelp = "trusted owner HCL file or repository root"
+const projectHelp = "project HCL file or repository root"
+const validateUsage = "usage: jaws-core validate --platform FILE|DIR [--project FILE|DIR ... | --print]\nSupply a trusted owner file or directory. Project defaults to the current directory unless --print is set."
 
 func validate(args []string, out, stderr io.Writer) error {
 	var path string
@@ -51,12 +53,15 @@ func validate(args []string, out, stderr io.Writer) error {
 			print = true
 			i++
 		case "--platform":
+			if path != "" || inline && value == "" {
+				return errors.New("--platform requires one trusted path")
+			}
 			if inline {
 				path = value
 				i++
 				continue
 			}
-			if i+1 >= len(args) {
+			if i+1 >= len(args) || args[i+1] == "" {
 				return errors.New("--platform requires a path")
 			}
 			path = args[i+1]
@@ -81,8 +86,11 @@ func validate(args []string, out, stderr io.Writer) error {
 			return fmt.Errorf("unexpected validate argument %q", args[i])
 		}
 	}
-	if path == "" || len(projects) == 0 && !print || len(projects) > 0 && print {
+	if path == "" || len(projects) > 0 && print {
 		return errors.New(validateUsage)
+	}
+	if !print && len(projects) == 0 {
+		projects = []string{"."}
 	}
 	hub, err := config.ReviewPlatform(path, func(err error) {
 		fmt.Fprintf(stderr, "contract upgrade warning: %v\n", err)
@@ -154,8 +162,8 @@ func siteOptions(command string, args []string, stderr io.Writer) (options, erro
 	var o options
 	f := flag.NewFlagSet(command, flag.ContinueOnError)
 	f.SetOutput(stderr)
-	f.StringVar(&o.platform, "platform", "", "platform HCL file")
-	f.StringVar(&o.project, "project", "", "project HCL file")
+	f.StringVar(&o.platform, "platform", "", platformHelp)
+	f.StringVar(&o.project, "project", ".", projectHelp)
 	f.StringVar(&o.repository, "repository", "", "full HTTPS repository URL from the platform project block")
 	f.StringVar(&o.deployment, "deployment", "", "project deployment label")
 	f.StringVar(&o.deployment, "workflow", "", "alias for --deployment")
@@ -175,7 +183,7 @@ func siteOptions(command string, args []string, stderr io.Writer) (options, erro
 		return o, fmt.Errorf("unexpected positional arguments %q", f.Args())
 	}
 	if o.platform == "" || o.project == "" || o.repository == "" || o.deployment == "" || o.artifact == "" {
-		return o, errors.New("supply --platform, --project, --repository, --deployment and --artifact")
+		return o, errors.New("supply --platform, --repository, --deployment and --artifact")
 	}
 	sources := 0
 	for _, source := range []string{o.target, o.inventory, o.s3Binding} {

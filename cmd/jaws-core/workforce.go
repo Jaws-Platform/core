@@ -19,7 +19,7 @@ import (
 type workforceObserver func(context.Context, string, workforce.Binding, config.WorkforcePolicy) (workforce.Snapshot, error)
 
 func runWorkforce(ctx context.Context, args []string, out, stderr io.Writer, observe workforceObserver) error {
-	const usage = "usage: jaws-core workforce preview --platform FILE --owner-binding FILE --profile NAME [--expect-observation SHA256]"
+	const usage = "usage: jaws-core workforce preview --platform FILE|DIR --owner-binding FILE --profile NAME [--expect-observation SHA256]"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -34,7 +34,7 @@ func runWorkforce(ctx context.Context, args []string, out, stderr io.Writer, obs
 	f := flag.NewFlagSet("workforce preview", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	f.Usage = func() { fmt.Fprintln(stderr, usage); f.PrintDefaults() }
-	platform := f.String("platform", "", "owner-reviewed platform HCL")
+	platform := f.String("platform", "", platformHelp)
 	path := f.String("owner-binding", "", "protected owner binding and ownership JSON")
 	profile := f.String("profile", "", "explicit AWS profile for the bound read-only owner role")
 	expected := f.String("expect-observation", "", "require the same AWS observation as a previous preview")

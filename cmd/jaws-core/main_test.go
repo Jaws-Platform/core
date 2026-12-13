@@ -117,7 +117,7 @@ func TestValidatePrintsTheEvaluatedPlatform(t *testing.T) {
 	checkCLI(t, 2, []string{"validate", "--platform", f.root + "/expressions/rejected/local-cycle.hcl", "--print"}, "local-cycle.hcl:5: local.a: cycle local.a -> local.b -> local.a")
 	checkCLI(t, 2, []string{"validate", "--platform", platform, "--print", "--project", f.project}, "usage: jaws-core validate")
 	checkCLI(t, 2, []string{"validate", "--platform", platform, "--print=yes"}, "--print takes no value")
-	checkCLI(t, 2, []string{"validate", "--platform", platform}, "usage: jaws-core validate")
+	checkCLI(t, 2, []string{"validate", "--platform", platform}, "project declaration in .")
 }
 
 func TestProjectValidation(t *testing.T) {
