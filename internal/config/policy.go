@@ -373,7 +373,7 @@ func (p pipeline) checkInput(key string, value any) error {
 			return nil
 		}
 		fallthrough
-	case "entrypoint", "manifest", "audit_file", "settings", "openings", "acceptance_test":
+	case "entrypoint", "manifest", "audit_file", "settings", "openings", "acceptance_test", "dockerfile", "smoke_test":
 		return artifact.ValidateKey(selected[0])
 	default:
 		return nil
