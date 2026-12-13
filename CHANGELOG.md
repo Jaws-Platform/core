@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.0](https://github.com/Jaws-Platform/core/compare/v0.34.0...v0.35.0) (2026-12-13)
+
+
+### Features
+
+* **cli:** preview GPU training and qualification jobs offline ([2a0546e](https://github.com/Jaws-Platform/core/commit/2a0546e9bbdbcb2a6296c80089b9743b905c580f))
+
 ## [0.34.0](https://github.com/Jaws-Platform/core/compare/v0.33.0...v0.34.0) (2026-12-13)
 
 
