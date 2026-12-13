@@ -18,11 +18,23 @@ import (
 	"github.com/Jaws-Platform/core/internal/workload/beaconupgrade"
 )
 
-// PublicRegistryVariable names JAWS's ECR Public registry, public.ecr.aws/<alias>,
+// PublicRegistryVariable overrides JAWS's ECR Public registry, public.ecr.aws/<alias>,
 // where Beacon releases push the same images, with the same digests, as their
-// archives. When it is set, images are copied from there, and from the release
-// archives only when the registry does not serve them.
+// archives. Images are copied from the registry, and from the release archives
+// only when it does not serve them. Set it empty to use the archives alone.
 const PublicRegistryVariable = "JAWS_BEACON_PUBLIC_REGISTRY"
+
+// DefaultPublicRegistry is JAWS's ECR Public registry in jaws-production.
+const DefaultPublicRegistry = "public.ecr.aws/y5x7d1s2"
+
+// PublicRegistry returns the registry to read images from: the variable's
+// value when it is set, even empty, and DefaultPublicRegistry otherwise.
+func PublicRegistry(lookup func(string) (string, bool)) string {
+	if registry, ok := lookup(PublicRegistryVariable); ok {
+		return registry
+	}
+	return DefaultPublicRegistry
+}
 
 var publicRegistry = regexp.MustCompile(`^public\.ecr\.aws/[a-z0-9][a-z0-9._-]*$`)
 

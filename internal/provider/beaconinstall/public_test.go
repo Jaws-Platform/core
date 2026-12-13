@@ -98,3 +98,25 @@ func TestFallbackUsesTheReleaseArchiveWhenThePublicImageIsMissing(t *testing.T) 
 	}
 	os.Remove(path)
 }
+
+func TestPublicRegistryDefaultsToJAWSAndCanBeOverriddenOrDisabled(t *testing.T) {
+	env := func(values map[string]string) func(string) (string, bool) {
+		return func(key string) (string, bool) { v, ok := values[key]; return v, ok }
+	}
+	for _, c := range []struct {
+		name   string
+		values map[string]string
+		want   string
+	}{
+		{"unset", map[string]string{}, DefaultPublicRegistry},
+		{"override", map[string]string{PublicRegistryVariable: "public.ecr.aws/other"}, "public.ecr.aws/other"},
+		{"disabled", map[string]string{PublicRegistryVariable: ""}, ""},
+	} {
+		if got := PublicRegistry(env(c.values)); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+	if _, err := NewPublic(DefaultPublicRegistry); err != nil {
+		t.Fatalf("default registry rejected: %v", err)
+	}
+}

@@ -35,7 +35,7 @@ type beaconUpgradeProviders struct {
 func openBeaconUpgrade() beaconUpgradeProviders {
 	github := beaconinstall.NewGitHub()
 	return beaconUpgradeProviders{resolve: github.Resolve, open: func(ctx context.Context, service arn.ARN, log func(string, ...any)) (beaconInstallation, error) {
-		source, err := beaconImageSource(github, os.Getenv(beaconinstall.PublicRegistryVariable), log)
+		source, err := beaconImageSource(github, beaconinstall.PublicRegistry(os.LookupEnv), log)
 		if err != nil {
 			return beaconInstallation{}, err
 		}
