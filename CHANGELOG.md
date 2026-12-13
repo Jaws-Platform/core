@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.0](https://github.com/Jaws-Platform/core/compare/v0.30.0...v0.31.0) (2026-12-13)
+
+
+### Features
+
+* **cli:** discover owner and project declarations under .jaws ([#87](https://github.com/Jaws-Platform/core/issues/87)) ([a2694eb](https://github.com/Jaws-Platform/core/commit/a2694ebdb770d17e4e73c3635f0acdf7a1789845))
+
 ## [0.30.0](https://github.com/Jaws-Platform/core/compare/v0.29.0...v0.30.0) (2026-12-13)
 
 
