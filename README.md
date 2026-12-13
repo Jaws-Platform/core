@@ -270,7 +270,7 @@ The JSON report includes separate membership and account-assignment changes. Own
 
 ## Preview AWS account contacts
 
-Use the [Contract v0.11.0 authoring guide](https://github.com/Jaws-Platform/contract/blob/v0.11.0/docs/platform.md#manage-aws-account-contacts) to declare complete contacts in the protected platform. The owner preview includes every registered account and all four contact roles. It verifies each account's AWS Organizations ancestry and any declared placement. Each member role takes its nearest OU default, then its organization default, unless the account overrides or opts out of that role. The management account inherits organization defaults only with `contacts = "inherit"`.
+Use the [Contract v0.18.0 authoring guide](https://github.com/Jaws-Platform/contract/blob/v0.18.0/docs/platform.md#manage-aws-account-contacts) to declare complete contacts in the protected platform. The owner preview includes every registered account and all four contact roles. It verifies each account's AWS Organizations ancestry and any declared placement. Each member role takes its nearest OU default, then its organization default, unless the account overrides or opts out of that role. The management account inherits organization defaults only with `contacts = "inherit"`.
 
 Use a scoped read-only role in the bound management account. The role needs `organizations:DescribeOrganization`, `ListRoots`, `ListAccounts`, `ListParents`, `DescribeOrganizationalUnit` and `ListOrganizationalUnitsForParent` as applicable. Member reads also require `organizations:ListAWSServiceAccessForOrganization`, Organizations all features and trusted access for `account.amazonaws.com`. Both account paths use `account:GetContactInformation` and `account:GetAlternateContact`. Member requests include the verified account ID. Management requests omit it.
 
@@ -298,6 +298,10 @@ jaws core contacts preview \
 ```
 
 Use a private output directory with mode `0700`. Core creates a new private JSON file with the declarations, selected and current records, and proposed changes. A field change with a null new value proposes a clear. Ownership outcomes distinguish matching records eligible for adoption, JAWS ownership eligible for release while preserving AWS values, and prior ownership that requires a handoff. All outcomes are review proposals. Use `--expect-observation` with the observation hash from an earlier preview to hold on observed contact or placement drift. Keep the binding and preview in the protected owner workspace.
+
+### Apply one member contact
+
+The protected owner can use `jaws core contacts plan` and `jaws core contacts apply` for one physical member account and role. A preview remains read-only. Review the full plan, establish exclusive ownership and approve its exact file digest. [Permissions, example, recovery and live qualification](docs/member-contacts.md)
 
 ## Review a platform written with expressions
 
