@@ -20,6 +20,7 @@ const beaconECSStatusUsage = "usage: jaws beacon status --service-arn ARN"
 
 const beaconUsage = `Usage: jaws beacon <command> [options]
 
+  gpu <approve|submit|lookup|status|events|cancel|resume|fetch> --project NAME [options]
   submit --project NAME --request-id ID --digest sha256:HEX
          [--source-repository URI --deployment NAME --policy-revision REVISION [--evidence-digest sha256:HEX]]
   status --project NAME --operation-id ID
@@ -46,6 +47,8 @@ func runBeacon(args []string, out, stderr io.Writer, describe func(context.Conte
 		return 0
 	case "status":
 		err = beaconStatus(args[1:], out, stderr, describe)
+	case "gpu":
+		err = runGPU(args[1:], out, stderr)
 	case "upgrade":
 		err = beaconUpgrade(context.Background(), args[1:], out, stderr, openBeaconUpgrade())
 	case "submit", "cancel":

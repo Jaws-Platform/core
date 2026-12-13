@@ -30,10 +30,10 @@ type gpuReview struct {
 }
 
 func runJob(args []string, out, stderr io.Writer) error {
-	if len(args) == 0 || args[0] != "preview" {
-		return errors.New("usage: jaws core job preview --platform PATH --project PATH --job NAME --image-digest sha256:... [options]")
+	if len(args) == 0 || args[0] != "preview" && args[0] != "plan" {
+		return errors.New("usage: jaws core job <preview|plan> --platform PATH --project PATH --job NAME --image-digest sha256:... [options]")
 	}
-	flags := flag.NewFlagSet("job preview", flag.ContinueOnError)
+	flags := flag.NewFlagSet("job "+args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	opts := map[string]string{}
 	for name, help := range map[string]string{
@@ -41,7 +41,7 @@ func runJob(args []string, out, stderr io.Writer) error {
 		"job": "enrolled GPU job", "image-digest": "immutable trainer image digest", "profile": "approved training profile",
 		"snapshot": "training input snapshot ID", "config": "committed experiments/ file in the project",
 		"wall-time": "elapsed limit (100m)", "gpu-time": "cumulative GPU allowance (80m)", "retries": "Spot replacements, including zero",
-		"plan": "new private file for a non-dispatchable offline review",
+		"plan": "new private file for the selected review or managed plan",
 	} {
 		flags.Func(name, help, func(value string) error {
 			if _, exists := opts[name]; exists || strings.TrimSpace(value) == "" {
@@ -83,17 +83,21 @@ func runJob(args []string, out, stderr io.Writer) error {
 		return err
 	}
 	review := gpuReview{Kind: "gpu-offline-review", GPUPreview: v}
-	if v.Config != "" {
-		if filepath.Ext(path) == ".hcl" {
+	if filepath.Ext(path) == ".hcl" {
+		path = filepath.Dir(path)
+		if filepath.Base(path) == ".jaws" {
 			path = filepath.Dir(path)
-			if filepath.Base(path) == ".jaws" {
-				path = filepath.Dir(path)
-			}
 		}
-		review.ProjectCommit, review.ConfigSHA256, err = committedExperiment(path, v.Config)
+	}
+	var frozen []byte
+	if v.Config != "" {
+		review.ProjectCommit, review.ConfigSHA256, frozen, err = readExperiment(path, v.Config)
 		if err != nil {
 			return err
 		}
+	}
+	if args[0] == "plan" {
+		return managedPlan(platform, review, path, frozen, opts["plan"], out)
 	}
 	if file := opts["plan"]; file != "" {
 		if err := record.WriteNew(file, review); err != nil {
@@ -105,11 +109,16 @@ func runJob(args []string, out, stderr io.Writer) error {
 	return enc.Encode(review)
 }
 
-// Never execute a project script, Git filter or checkout hook to read a config.
 func committedExperiment(dir, name string) (string, string, error) {
+	rev, digest, _, err := readExperiment(dir, name)
+	return rev, digest, err
+}
+
+// Never execute a project script, Git filter or checkout hook to read a config.
+func readExperiment(dir, name string) (string, string, []byte, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	defer root.Close()
 	prefix := ""
@@ -117,22 +126,22 @@ func committedExperiment(dir, name string) (string, string, error) {
 		prefix = filepath.Join(prefix, part)
 		info, err := root.Lstat(prefix)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || (prefix == name && !info.Mode().IsRegular()) {
-			return "", "", errors.New("expected a regular experiment file without links")
+			return "", "", nil, errors.New("expected a regular experiment file without links")
 		}
 	}
 	f, err := root.OpenFile(name, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	defer f.Close()
 	const maxBytes = 1 << 20
 	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil || len(raw) > maxBytes || !utf8.Valid(raw) {
-		return "", "", errors.New("expected a readable UTF-8 experiment up to 1 MiB")
+		return "", "", nil, errors.New("expected a readable UTF-8 experiment up to 1 MiB")
 	}
 	var obj map[string]json.RawMessage
 	if err := record.Decode(raw, &obj); err != nil || obj == nil {
-		return "", "", errors.New("expected one JSON object without duplicate keys")
+		return "", "", nil, errors.New("expected one JSON object without duplicate keys")
 	}
 	// Resolve HEAD once. The Git blob ID is computed over the exact bytes,
 	// bypassing working-tree conversions and avoiding a second content read.
@@ -145,15 +154,15 @@ func committedExperiment(dir, name string) (string, string, error) {
 	}
 	rev, err := git(nil, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
-		return "", "", errors.New("training preview requires a committed project checkout")
+		return "", "", nil, errors.New("training preview requires a committed project checkout")
 	}
 	id, err := git(raw, "hash-object", "--no-filters", "--stdin")
 	if err != nil {
-		return "", "", errors.New("cannot verify experiment contents")
+		return "", "", nil, errors.New("cannot verify experiment contents")
 	}
 	tree, err := git(nil, "ls-tree", "--format=%(objectmode) %(objectname)", rev, "--", name)
 	if err != nil || (tree != "100644 "+id && tree != "100755 "+id) {
-		return "", "", errors.New("selected experiment must be a regular file committed unchanged at HEAD")
+		return "", "", nil, errors.New("selected experiment must be a regular file committed unchanged at HEAD")
 	}
-	return rev, fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+	return rev, fmt.Sprintf("%x", sha256.Sum256(raw)), raw, nil
 }

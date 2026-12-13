@@ -1,0 +1,34 @@
+# Managed GPU client for offline integration
+
+The published `jaws core job preview` continues to emit a local, non-dispatchable review. The separate `plan` verb reads a protected enrollment and matching qualification from the isolated Beacon listener. Supply its IPv4 loopback origin in `JAWS_BEACON_URL`, a scoped fixture identity in `JAWS_BEACON_TOKEN` and a separately protected file containing the raw Ed25519 public key in `JAWS_GPU_ROOT`. No hosted gateway or cloud credentials are supported by this client.
+
+In an enrolled fictional checkout, obtain a qualification plan first.
+
+```sh
+jaws core job plan --platform "$OWNER" --project "$PROJECT" --repository "$REPOSITORY" \
+  --job qualify --image-digest "$IMAGE" --plan qualify.json
+```
+
+Review the returned SHA256, rates, costs, scope, deadline and assigned profile. A designated human signs the decision outside the CLI. A separate issuer supplies the signed spend grant. Submit that evidence using the approver identity, then submit the reviewed plan using the project identity.
+
+```sh
+jaws beacon gpu approve --project rook --request-id test-1 --plan qualify.json \
+  --plan-sha256 "$HASH" --evidence "$GRANT"
+jaws beacon gpu submit --project rook --request-id test-1 --plan qualify.json --plan-sha256 "$HASH"
+jaws beacon gpu lookup --project rook --request-id test-1
+```
+
+After qualification passes, create a separate training plan and repeat approval and submission with a fresh request ID, digest and grant.
+
+```sh
+jaws core job plan --platform "$OWNER" --project "$PROJECT" --repository "$REPOSITORY" \
+  --job train --profile single-spot --image-digest "$IMAGE" --snapshot s42 \
+  --config experiments/run-42.json --wall-time 100m --gpu-time 80m --retries 2 --plan fit.json
+jaws beacon gpu status --project rook --operation-id "$ID"
+jaws beacon gpu events --project rook --operation-id "$ID" --after 0
+jaws beacon gpu fetch --project rook --operation-id "$ID" --output ./verified-candidate
+```
+
+A successful submit returns an admission receipt. CI can exit. Repeat the identical request after a lost response. Only a completed model is downloadable. Fetch verifies exact versions, provenance, declared checks, roles, sizes and SHA-256 values before renaming a private staging directory. Use a new output directory. Nothing is published.
+
+Use `jaws beacon gpu cancel --project rook --operation-id "$ID"` to request shutdown. Inspect status until cleanup settles. A reviewed On-Demand recovery uses `jaws beacon gpu resume --project rook --operation-id "$ID" --evidence "$REVIEW"` with the current signed checkpoint-specific review. The original campaign clock continues.
