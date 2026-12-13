@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.32.0](https://github.com/Jaws-Platform/core/compare/v0.31.0...v0.32.0) (2026-12-13)
+
+
+### Features
+
+* **contract:** build and publish container services from project inputs ([#89](https://github.com/Jaws-Platform/core/issues/89)) ([8038fca](https://github.com/Jaws-Platform/core/commit/8038fca83aacd2fba427cb9c67da04e59d052d5f))
+
+
+### Bug Fixes
+
+* **contract:** build the release workflow's core client from its own commit ([#91](https://github.com/Jaws-Platform/core/issues/91)) ([1cd8004](https://github.com/Jaws-Platform/core/commit/1cd80047519908cb3551c08b3b87c39971553c9d))
+
 ## [0.31.0](https://github.com/Jaws-Platform/core/compare/v0.30.0...v0.31.0) (2026-12-13)
 
 
