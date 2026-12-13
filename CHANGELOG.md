@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.34.0](https://github.com/Jaws-Platform/core/compare/v0.33.0...v0.34.0) (2026-12-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* **workflows:** run the check an image names in place of a project smoke script ([#95](https://github.com/Jaws-Platform/core/issues/95))
+
+### Features
+
+* **workflows:** run the check an image names in place of a project smoke script ([#95](https://github.com/Jaws-Platform/core/issues/95)) ([37df455](https://github.com/Jaws-Platform/core/commit/37df45573a29e4c09b817c2e6bf0a7aa32cb5451))
+
 ## [0.33.0](https://github.com/Jaws-Platform/core/compare/v0.32.0...v0.33.0) (2026-12-13)
 
 
