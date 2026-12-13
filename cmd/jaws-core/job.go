@@ -30,8 +30,11 @@ type gpuReview struct {
 }
 
 func runJob(args []string, out, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "enrollment" {
+		return gpuEnrollment(args[1:], out, stderr)
+	}
 	if len(args) == 0 || args[0] != "preview" && args[0] != "plan" {
-		return errors.New("usage: jaws core job <preview|plan> --platform PATH --project PATH --job NAME --image-digest sha256:... [options]")
+		return errors.New("usage: jaws core job <preview|plan|enrollment> --platform PATH --project PATH --job NAME --image-digest sha256:... [options]")
 	}
 	flags := flag.NewFlagSet("job "+args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)

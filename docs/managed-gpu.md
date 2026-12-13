@@ -32,3 +32,16 @@ jaws beacon gpu fetch --project rook --operation-id "$ID" --output ./verified-ca
 A successful submit returns an admission receipt. CI can exit. Repeat the identical request after a lost response. Only a completed model is downloadable. Fetch verifies exact versions, provenance, declared checks, roles, sizes and SHA-256 values before renaming a private staging directory. Use a new output directory. Nothing is published.
 
 Use `jaws beacon gpu cancel --project rook --operation-id "$ID"` to request shutdown. Inspect status until cleanup settles. A reviewed On-Demand recovery uses `jaws beacon gpu resume --project rook --operation-id "$ID" --evidence "$REVIEW"` with the current signed checkpoint-specific review. The original campaign clock continues.
+
+## Compile an unsigned enrollment
+
+An installation reviewer can compile a candidate separately from project submission.
+
+```sh
+jaws core job enrollment --platform "$OWNER" --project "$PROJECT" --repository "$REPOSITORY" \
+  --job train --bindings "$INSTALLATION_FACTS" > proposed-policy.json
+```
+
+The [compiler](../cmd/jaws-core/gpu_enrollment.go) takes a protected Contract GPU Policy JSON record. Supply trainer descriptors and schemas, measured profile and test definition identities, bucket and timing margins, data versions, prices, public keys, directory principals, and experiment paths as keys of Files. Empty digest values request calculation from the committed blobs. An explicit digest must match.
+
+The owner declarations determine the projects, jobs, environment, training profiles, assigned restore job, approver lists, delegation, limits and storage prefixes. The compiler checks physical placements and derives experiment digests and revisions. Only a separate trusted installation issuer may sign the resulting policy. The plan client reads a signed enrollment from Beacon. A local candidate cannot authorize submission.

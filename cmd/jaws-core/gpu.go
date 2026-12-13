@@ -275,14 +275,18 @@ func runGPU(args []string, out, stderr io.Writer) error {
 		return err
 	}
 	switch v := result.(type) {
+	case *gpu.Decision:
+		if !reflect.DeepEqual(*v, body.(gpu.Approval).Grant.Decision) {
+			return errors.New("approval acknowledgment mismatch")
+		}
 	case *gpu.Receipt:
 		if v.Request != request || v.Plan.Binding.Project != project || v.Digest != opts["plan-sha256"] ||
-			v.Digest != gpu.Hash(v.Plan) || !beaconOperationID.MatchString(v.ID) {
+			!v.Consistent() || !beaconOperationID.MatchString(v.ID) {
 			return errors.New("invalid admission receipt")
 		}
 	case *gpu.Status:
 		if v.Receipt.Plan.Binding.Project != project || id != "" && id != v.Receipt.ID ||
-			request != "" && request != v.Receipt.Request || v.Receipt.Digest != gpu.Hash(v.Receipt.Plan) {
+			request != "" && request != v.Receipt.Request || !v.Receipt.Consistent() {
 			return errors.New("invalid operation response")
 		}
 	}
