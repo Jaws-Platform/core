@@ -1,4 +1,4 @@
-// Package accountcontacts reads AWS Account Management contacts for owner preview.
+// Package accountcontacts provides owner reads and scoped AWS member contact updates.
 package accountcontacts
 
 import (
@@ -31,6 +31,10 @@ func Observe(ctx context.Context, cfg aws.Config, b contacts.Binding, policy con
 		return empty, nil, err
 	}
 	if err := b.ValidatePolicy(policy); err != nil {
+		return empty, nil, err
+	}
+	cfg, err := freeze(ctx, cfg)
+	if err != nil {
 		return empty, nil, err
 	}
 	caller, err := sts.NewFromConfig(cfg).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
@@ -72,6 +76,17 @@ func Observe(ctx context.Context, cfg aws.Config, b contacts.Binding, policy con
 	}
 	if !reflect.DeepEqual(topology, verified) {
 		return empty, nil, fmt.Errorf("AWS organization or account placement changed during contact observation")
+	}
+	// The full observation can be slow in a large organization. Check the
+	// selected member again at the end of the scan before relying on it.
+	if a := b.Operation; a != nil && a.AccountID != b.ManagementID && observed[a.AccountID] != nil {
+		final, err := readAccount(ctx, client, &a.AccountID)
+		if err != nil {
+			return empty, nil, err
+		}
+		if !reflect.DeepEqual(final, observed[a.AccountID]) {
+			return empty, nil, errors.New("member contacts changed during observation")
+		}
 	}
 	return verified, observed, nil
 }

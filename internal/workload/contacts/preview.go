@@ -1,4 +1,4 @@
-// Package contacts builds a read-only comparison of owner intent and AWS contacts.
+// Package contacts compares owner intent with AWS and controls member updates.
 package contacts
 
 import (
@@ -16,6 +16,9 @@ import (
 )
 
 type Binding struct {
+	Operation         *Authority                               `json:"contact_operation,omitempty"`
+	Pending           string                                   `json:"pending_plan_sha256,omitempty"`
+	LastApplied       string                                   `json:"last_applied_sha256,omitempty"`
 	OrganizationAlias string                                   `json:"organization_alias,omitempty"`
 	OrganizationID    string                                   `json:"organization_id"`
 	ManagementID      string                                   `json:"management_account_id"`

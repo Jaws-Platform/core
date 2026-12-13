@@ -27,8 +27,12 @@ func TestOrganizationAndAccountReadPaths(t *testing.T) {
 		Accounts:      map[string]string{"owner": owner, "member": member},
 	}
 	policy := config.WorkforcePolicy{Accounts: map[string]config.WorkforceAccount{"owner": {ID: owner}, "member": {ID: member}}}
-	for _, scenario := range []string{"valid", "project-role", "trusted-access-disabled", "read-denied", "wrong-alternate", "move-during-read"} {
+	for _, scenario := range []string{"valid", "project-role", "trusted-access-disabled", "read-denied", "wrong-alternate", "move-during-read", "member-drift"} {
 		t.Run(scenario, func(t *testing.T) {
+			binding := binding
+			if scenario == "member-drift" {
+				binding.Operation = &contacts.Authority{AccountID: member, Role: config.Security}
+			}
 			calls := map[string]int{}
 			httpClient := readFixture(func(r *http.Request) (*http.Response, error) {
 				response := func(status int, mime, body string) (*http.Response, error) {
@@ -99,6 +103,9 @@ func TestOrganizationAndAccountReadPaths(t *testing.T) {
 						kind = "OPERATIONS"
 					}
 					body = fmt.Sprintf(`{"AlternateContact":{"AlternateContactType":%q,"Name":"Example","Title":"Contact","EmailAddress":"team@example.org","PhoneNumber":"+12025550101"}}`, kind)
+					if scenario == "member-drift" && scoped && calls["member"] > 4 && kind == "SECURITY" {
+						body = strings.Replace(body, `"Title":"Contact"`, `"Title":"Drift"`, 1)
+					}
 				default:
 					t.Fatalf("unexpected API operation %q", op)
 				}

@@ -22,22 +22,29 @@ import (
 type contactsObserver func(context.Context, string, contacts.Binding, config.WorkforcePolicy) (awsorganization.Snapshot, contacts.Observed, error)
 
 func runContacts(ctx context.Context, args []string, out, stderr io.Writer, observe contactsObserver) error {
-	const usage = "usage: jaws-core contacts preview --platform FILE|DIR --owner-binding FILE --profile NAME --out FILE [--expect-observation SHA256]"
+	const usage = "usage: jaws-core contacts preview --platform FILE|DIR --owner-binding FILE --profile NAME --out FILE [--expect-observation SHA256]\n" +
+		"       jaws-core contacts plan --platform FILE|DIR --owner-binding FILE --profile NAME --out FILE\n" + contactApplyUsage
+	if len(args) > 0 && args[0] == "apply" {
+		return applyContact(ctx, args[1:], out, observe, openContactWriter)
+	}
 	if len(args) == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
 		fmt.Fprintln(out, usage)
 		return nil
 	}
-	if len(args) == 0 || args[0] != "preview" {
+	if len(args) == 0 || (args[0] != "preview" && args[0] != "plan") {
 		return errors.New(usage)
 	}
-	f := flag.NewFlagSet("contacts preview", flag.ContinueOnError)
+	f := flag.NewFlagSet("contacts "+args[0], flag.ContinueOnError)
 	f.SetOutput(stderr)
 	f.Usage = func() { fmt.Fprintln(stderr, usage); f.PrintDefaults() }
 	platform := f.String("platform", "", platformHelp)
 	path := f.String("owner-binding", "", "private owner binding and ownership JSON (mode 0600)")
 	profile := f.String("profile", "", "explicit AWS profile for the bound read-only owner role")
-	output := f.String("out", "", "new preview file inside a private directory")
-	expected := f.String("expect-observation", "", "require the same AWS observation as a previous preview")
+	output := f.String("out", "", "new private review file inside a private directory")
+	var expected string
+	if args[0] == "preview" {
+		f.StringVar(&expected, "expect-observation", "", "require the same AWS observation as a previous preview")
+	}
 	if err := f.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -59,11 +66,24 @@ func runContacts(ctx context.Context, args []string, out, stderr io.Writer, obse
 		return fmt.Errorf("choose a new private preview file")
 	}
 	var binding contacts.Binding
-	if err := record.Read(*path, &binding); err != nil {
+	if args[0] == "plan" {
+		data, err := privateContactFile(*path)
+		if err != nil || decodeContactInventory(data, &binding) != nil {
+			return errors.New("invalid private contact inventory")
+		}
+	} else if err := record.Read(*path, &binding); err != nil {
 		return fmt.Errorf("read protected contacts binding: invalid record")
 	}
 	if err := binding.Validate(); err != nil {
 		return err
+	}
+	if args[0] == "plan" {
+		if err := binding.ValidateAuthority(); err != nil {
+			return err
+		}
+		if binding.Pending != "" {
+			return errors.New("resolve pending contact plan first")
+		}
 	}
 	policy, err := config.LoadPlatform(*platform)
 	if err != nil {
@@ -78,7 +98,18 @@ func runContacts(ctx context.Context, args []string, out, stderr io.Writer, obse
 	if err != nil {
 		return err
 	}
-	report, err := contacts.Build(policy, binding, actual, current, *expected)
+	if args[0] == "plan" {
+		plan, err := contacts.Prepare(policy, binding, actual, current, time.Now())
+		if err != nil {
+			return err
+		}
+		raw, err := plan.Bytes()
+		if err != nil {
+			return err
+		}
+		return writeContactPreview(*output, raw)
+	}
+	report, err := contacts.Build(policy, binding, actual, current, expected)
 	if err != nil {
 		return err
 	}
@@ -96,7 +127,7 @@ func writeContactPreview(path string, raw []byte) error {
 	}
 	defer os.Remove(f.Name())
 	_, writeErr := f.Write(raw)
-	if err := errors.Join(writeErr, f.Close()); err != nil {
+	if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
 		return err
 	}
 	// Link publishes the complete file without replacing an existing receipt.
