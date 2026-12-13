@@ -21,7 +21,8 @@ func gpuEnrollment(args []string, out, stderr io.Writer) error {
 	fs := flag.NewFlagSet("job enrollment", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	opts := map[string]string{}
-	for _, k := range []string{"platform", "project", "repository", "job", "bindings"} {
+	required := []string{"platform", "project", "repository", "job", "bindings"}
+	for _, k := range append(required, "installed") {
 		fs.Func(k, "required once", func(s string) error {
 			if opts[k] != "" || strings.TrimSpace(s) == "" {
 				return fmt.Errorf("expected one --%s", k)
@@ -33,7 +34,7 @@ func gpuEnrollment(args []string, out, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || len(opts) != 5 {
+	if fs.NArg() != 0 || slices.ContainsFunc(required, func(k string) bool { return opts[k] == "" }) {
 		return errors.New("expected --platform, --project, --repository, --job and --bindings")
 	}
 	platform, err := config.LoadPlatform(opts["platform"])
@@ -53,6 +54,9 @@ func gpuEnrollment(args []string, out, stderr io.Writer) error {
 		return err
 	}
 	if err = compileGPU(platform, project, opts["project"], opts["job"], &p); err != nil {
+		return err
+	}
+	if err = checkPlacements(p, opts["installed"]); err != nil {
 		return err
 	}
 	return json.NewEncoder(out).Encode(p)
