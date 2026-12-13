@@ -21,9 +21,9 @@ func runInputs(args []string, out io.Writer) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *project == "" || *deployment == "" {
 		return errors.New(inputsUsage)
 	}
-	inputs, err := config.ReadContainerInputs(*project, *deployment)
+	build, err := config.ReadContainerBuild(*project, *deployment)
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(inputs)
+	return json.NewEncoder(out).Encode(build)
 }

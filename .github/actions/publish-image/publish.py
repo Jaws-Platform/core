@@ -42,6 +42,13 @@ def binding(document):
     return {**document, **repo.groupdict()}
 
 
+def require_declared(target, project, deployment):
+    """Refuse a binding issued for something other than what this run built."""
+    for field, declared in (("project", project), ("deployment", deployment)):
+        if declared and declared != target[field]:
+            raise PublishError(f"The binding names a different {field} from the project declaration.")
+
+
 def invoke(args, *, input_data=None, missing=None, env=None, timeout=90):
     result = subprocess.run(args, input=input_data, env=env, capture_output=True, timeout=timeout)
     if result.returncode:
@@ -155,6 +162,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("binding", "publish", "submit", "publish-submit"))
     parser.add_argument("--binding", type=Path, help="Reviewed binding JSON. Defaults to JAWS_CI_BINDING.")
+    parser.add_argument("--project", help="Declared project the binding must name.")
+    parser.add_argument("--deployment", help="Declared deployment the binding must name.")
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--tag")
     parser.add_argument("--digest")
@@ -164,6 +173,7 @@ def main():
     try:
         document = args.binding.read_text() if args.binding else os.environ.get("JAWS_CI_BINDING", "")
         target = binding(json.loads(document))
+        require_declared(target, args.project, args.deployment)
         if args.mode == "binding":
             output({key: target[key] for key in ("account", "region", "publisher_role")})
             return

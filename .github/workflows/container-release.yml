@@ -1,9 +1,12 @@
 name: Container release
 
 # Reusable release pipeline for a container-service deployment. The project
-# declaration names the Dockerfile and the offline smoke test; this workflow
-# builds one linux/amd64 OCI archive, runs the smoke test against it and, when
-# the caller asks for it, publishes that exact digest and submits it to Beacon.
+# declaration names the Dockerfile and the image names its check. This workflow
+# builds one linux/amd64 OCI archive, runs the check in it and, when the caller
+# asks for it, publishes that exact digest and submits it to Beacon.
+#
+# The build job runs project code, so it never holds an identity token and
+# shares no cache with the publish job.
 # See docs/container-release.md.
 
 on:
@@ -41,12 +44,12 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      id-token: write
     outputs:
+      project: ${{ steps.inputs.outputs.project }}
       artifact-id: ${{ steps.archive.outputs.artifact-id }}
       digest: ${{ steps.image.outputs.digest }}
       archive-sha256: ${{ steps.image.outputs.archive-sha256 }}
-      evidence: ${{ steps.smoke.outputs.evidence }}
+      evidence: ${{ steps.check.outputs.evidence }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,15 +58,16 @@ jobs:
         name: Find the Core commit this workflow was called at
         id: core
         shell: bash
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
           set -euo pipefail
-          token="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jaws-container-release" | jq -er .value)"
-          claims="$(cut -d. -f2 <<<"$token" | tr '_-' '/+')"
-          while (( ${#claims} % 4 )); do claims+="="; done
-          sha="$(base64 -d <<<"$claims" | jq -er .job_workflow_sha)"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          # An empty ref would make the checkout fall back to the default branch.
+          if [[ ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::GitHub did not report the commit of this workflow"
+            exit 1
+          fi
+          printf 'sha=%s\n' "$WORKFLOW_SHA" >> "$GITHUB_OUTPUT"
       - &core_checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,8 +83,11 @@ jobs:
       - &core_build
         name: Build the JAWS Core client from the same commit
         shell: bash
+        env:
+          CORE_SHA: ${{ steps.core.outputs.sha }}
         run: |
           set -euo pipefail
+          test "$(git -C .jaws-core rev-parse HEAD)" = "$CORE_SHA"
           bin="$(mktemp -d "$RUNNER_TEMP/jaws-core.XXXXXX")"
           (cd .jaws-core && CGO_ENABLED=0 go build -trimpath -o "$bin/jaws" ./cmd/jaws-core)
           printf '%s\n' "$bin" >> "$GITHUB_PATH"
@@ -95,7 +102,7 @@ jobs:
           set -euo pipefail
           inputs="$(jaws core inputs --project "$PROJECT" --deployment "$DEPLOYMENT")"
           printf 'dockerfile=%s\n' "$(jq -er .dockerfile <<<"$inputs")" >> "$GITHUB_OUTPUT"
-          printf 'smoke-test=%s\n' "$(jq -er .smoke_test <<<"$inputs")" >> "$GITHUB_OUTPUT"
+          printf 'project=%s\n' "$(jq -er .project <<<"$inputs")" >> "$GITHUB_OUTPUT"
       - name: Install image tooling
         run: |
           sudo apt-get update
@@ -118,22 +125,24 @@ jobs:
             "$(dirname "$DOCKERFILE")"
           printf 'digest=%s\n' "$(jq -er '."containerimage.digest"' "$out/build.json")" >> "$GITHUB_OUTPUT"
           printf 'archive-sha256=%s\n' "$(sha256sum "$out/image.oci.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Run the project's smoke test against the exact image
-        id: smoke
+      - name: Run the image's check
+        id: check
         env:
-          SMOKE_TEST: ${{ steps.inputs.outputs.smoke-test }}
-          JAWS_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          DOCKERFILE: ${{ steps.inputs.outputs.dockerfile }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/candidate"
-          export JAWS_IMAGE_ARCHIVE="$out/image.oci.tar"
-          export JAWS_IMAGE="jaws-candidate:${GITHUB_RUN_ID}"
-          export JAWS_EVIDENCE="$out/evidence.json"
-          skopeo copy --quiet "oci-archive:$JAWS_IMAGE_ARCHIVE" "docker-daemon:$JAWS_IMAGE"
-          "./$SMOKE_TEST"
-          if [[ -s "$JAWS_EVIDENCE" ]]; then
-            printf 'evidence=sha256:%s\n' "$(sha256sum "$JAWS_EVIDENCE" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          image="jaws-candidate:$GITHUB_RUN_ID"
+          label=io.github.jaws-platform.check.v1
+          skopeo copy --quiet "oci-archive:$out/image.oci.tar" "docker-daemon:$image"
+          if docker image inspect "$image" | jq -e --arg label "$label" '.[0].Config.Labels | has($label)' >/dev/null &&
+            ! grep -qF "$label" "$DOCKERFILE"; then
+            echo "::warning::The image check comes from a base image. Pin that base by digest, or name the check in the Dockerfile."
           fi
+          jaws core check --image "$image" --digest "$IMAGE_DIGEST" \
+            --result "$out/evidence.json" --summary "$GITHUB_STEP_SUMMARY"
+          printf 'evidence=sha256:%s\n' "$(sha256sum "$out/evidence.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Keep the checked image for publication
         id: archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -178,14 +187,14 @@ jobs:
           set -euo pipefail
           candidate="$RUNNER_TEMP/candidate"
           test "$(sha256sum "$candidate/image.oci.tar" | cut -d' ' -f1)" = "$EXPECTED_ARCHIVE"
-          if [[ -n "$EXPECTED_EVIDENCE" ]]; then
-            test "sha256:$(sha256sum "$candidate/evidence.json" | cut -d' ' -f1)" = "$EXPECTED_EVIDENCE"
-          fi
+          test "sha256:$(sha256sum "$candidate/evidence.json" | cut -d' ' -f1)" = "$EXPECTED_EVIDENCE"
       - name: Publish and submit the checked image
         id: publication
         uses: ./.jaws-core/.github/actions/publish-image
         with:
           binding: ${{ secrets.binding }}
+          project: ${{ needs.build.outputs.project }}
+          deployment: ${{ inputs.deployment }}
           archive: ${{ runner.temp }}/candidate/image.oci.tar
           tag: ci-${{ github.run_id }}
           digest: ${{ needs.build.outputs.digest }}

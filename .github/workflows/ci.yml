@@ -87,6 +87,16 @@ jobs:
         run: make check-go review test demo GO_TEST_FLAGS=-race
       - name: Test the CI image publishing helper
         run: python3 -B tests/ci_publish_test.py
+      - name: Run image checks in real containers
+        if: matrix.go == 'stable'
+        env:
+          JAWS_TEST_IMAGE: public.ecr.aws/docker/library/busybox:1.37
+        run: |
+          docker pull --quiet "$JAWS_TEST_IMAGE"
+          go test -count=1 ./internal/imagecheck
+      - name: Lint the workflows
+        if: matrix.go == 'stable'
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - name: Check for reachable Go vulnerabilities
         if: matrix.go == 'stable'
         run: make vulncheck

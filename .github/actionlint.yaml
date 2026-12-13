@@ -1,0 +1,5 @@
+paths:
+  .github/workflows/container-release.yml:
+    ignore:
+      # GitHub documents job.workflow_sha; actionlint 1.7.12 does not know it.
+      - property "workflow_sha" is not defined
