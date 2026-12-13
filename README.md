@@ -20,6 +20,8 @@ When a verified Organizations management ID is available, the trusted operator s
 
 Release archives support ARM64 (including Apple Silicon) and x86-64 (Intel/AMD, named `amd64` in the archives) on macOS and Linux. The [public Homebrew tap](https://github.com/Jaws-Platform/homebrew-tap) packages both macOS builds. The preview below runs with the installed binary and local files.
 
+Run `jaws --version` or `jaws version` to see the JAWS banner and installed Core version. For scripts, `jaws version --short` prints just the version number. The same commands work with `jaws core` and `jaws-core`. Use `--help` on any of these entry points to see the banner and available commands.
+
 ### macOS with Homebrew
 
 ```sh

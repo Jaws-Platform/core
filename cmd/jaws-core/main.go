@@ -298,8 +298,10 @@ func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
 	var err error
 	code := 0
 	switch command {
+	case "--version", "version":
+		return runVersion(args[1:], out, stderr)
 	case "--help", "-h", "help":
-		fmt.Fprintln(out, usage)
+		printHelp(out, usage)
 	case "validate":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 			fmt.Fprintln(out, validateUsage)
@@ -360,8 +362,10 @@ Run jaws <group> --help for group commands.`
 		return 2
 	}
 	switch args[0] {
+	case "--version", "version":
+		return runVersion(args[1:], out, stderr)
 	case "--help", "-h", "help":
-		fmt.Fprintln(out, usage)
+		printHelp(out, usage)
 		return 0
 	case "core":
 		return run(args[1:], out, stderr, local.OpenTarget)
