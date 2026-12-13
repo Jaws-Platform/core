@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.0](https://github.com/Jaws-Platform/core/compare/v0.28.0...v0.29.0) (2026-12-13)
+
+
+### Features
+
+* **cli:** show a shared JAWS banner on help and version ([#77](https://github.com/Jaws-Platform/core/issues/77)) ([9f10e82](https://github.com/Jaws-Platform/core/commit/9f10e824842c69b69dffcc19206e6a85eaee212e))
+
 ## [0.28.0](https://github.com/Jaws-Platform/core/compare/v0.27.0...v0.28.0) (2026-12-12)
 
 
