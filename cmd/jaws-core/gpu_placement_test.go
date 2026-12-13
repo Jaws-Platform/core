@@ -36,3 +36,38 @@ func TestPhysicalPlacements(t *testing.T) {
 		})
 	}
 }
+
+func TestRetainedGPUAccess(t *testing.T) {
+	existing := gpu.Policy{
+		Binding:     gpu.Binding{Project: "project", Repository: "original", AccountID: "first", Region: "west", Bucket: "data", Output: "models", Checkpoints: "state", Scratch: "scratch"},
+		Dataset:     gpu.Snapshot{Dataset: "inputs"},
+		TestProfile: gpu.Profile{Queue: "restore", Role: "restore", Definition: "restore:1"},
+		Profiles:    map[string]gpu.Profile{"train": {Queue: "fit", Role: "train", Definition: "fit:1"}},
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*gpu.Policy)
+		ok   bool
+	}{
+		{"same placement", func(*gpu.Policy) {}, true},
+		{"write into prior dataset", func(p *gpu.Policy) { p.Binding.Output = "inputs/subset" }, false},
+		{"read earlier results", func(p *gpu.Policy) { p.Dataset.Dataset = "models/old" }, false},
+		{"test into prior training", func(p *gpu.Policy) { p.Binding.Checkpoints = "state-2"; p.Binding.Scratch = "state" }, false},
+		{"recycled project name", func(p *gpu.Policy) { p.Binding.Repository = "other" }, false},
+		{"shared immutable dataset", func(p *gpu.Policy) {
+			p.Binding = gpu.Binding{Project: "second", Repository: "foreign", AccountID: "second", Bucket: "data", Output: "other/out", Checkpoints: "other/state", Scratch: "other/temp"}
+		}, true},
+		{"different project output over data", func(p *gpu.Policy) {
+			p.Binding = gpu.Binding{Project: "second", Repository: "foreign", AccountID: "second", Bucket: "data", Output: "inputs/subset", Checkpoints: "other/state", Scratch: "other/temp"}
+			p.Dataset.Dataset = "other/data"
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := existing
+			tc.edit(&candidate)
+			if err := compatiblePlacements([]gpu.Policy{candidate, existing}); (err == nil) != tc.ok {
+				t.Fatalf("unexpected result %v", err)
+			}
+		})
+	}
+}

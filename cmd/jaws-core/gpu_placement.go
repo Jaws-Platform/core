@@ -52,13 +52,18 @@ func compatiblePlacements(policies []gpu.Policy) error {
 		market, instance, runtime string
 		disk                      int
 	}
-	type destination struct{ bucket, prefix, project string }
+	type destination struct{ bucket, prefix, project, purpose string }
 	definitions := map[string]definition{}
 	roles := map[string]owner{}
 	queues := map[string]capacity{}
+	repositories := map[string]string{}
 	var storage []destination
 	for _, p := range policies {
 		b := p.Binding
+		if prior, ok := repositories[b.Project]; ok && prior != b.Repository {
+			return errors.New("conflicting GPU project repository")
+		}
+		repositories[b.Project] = b.Repository
 		base := b.AccountID + "/" + b.Region + "/"
 		profiles := []gpu.Profile{p.TestProfile}
 		for _, a := range p.Profiles {
@@ -84,11 +89,21 @@ func compatiblePlacements(policies []gpu.Policy) error {
 			}
 			roles[key] = who
 		}
-		for _, prefix := range []string{b.Output, b.Checkpoints, b.Scratch} {
-			next := destination{b.Bucket, prefix + "/", b.Project}
+		// A retained checkpoint, result or fixture prefix must not become
+		// another kind of storage on a later enrollment. Two read-only
+		// consumers may share the same independently granted dataset.
+		for _, next := range []destination{
+			{b.Bucket, b.Output + "/", b.Project, "results"},
+			{b.Bucket, b.Checkpoints + "/", b.Project, "checkpoints"},
+			{b.Bucket, b.Scratch + "/", b.Project, "qualification"},
+			{b.Bucket, p.Dataset.Dataset + "/", b.Project, "dataset"},
+		} {
 			for _, other := range storage {
-				if next.project != other.project && next.bucket == other.bucket && (strings.HasPrefix(next.prefix, other.prefix) || strings.HasPrefix(other.prefix, next.prefix)) {
-					return errors.New("overlapping project GPU write prefixes")
+				if next.bucket != other.bucket || next.purpose == other.purpose && (next.project == other.project || next.purpose == "dataset") {
+					continue
+				}
+				if strings.HasPrefix(next.prefix, other.prefix) || strings.HasPrefix(other.prefix, next.prefix) {
+					return errors.New("overlapping GPU storage grants")
 				}
 			}
 			storage = append(storage, next)
