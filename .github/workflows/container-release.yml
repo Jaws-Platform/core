@@ -35,15 +35,13 @@ on:
 
 permissions: {}
 
-env:
-  JAWS_CORE_VERSION: v0.30.0 # x-release-please-version
-
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
+      id-token: write
     outputs:
       artifact-id: ${{ steps.archive.outputs.artifact-id }}
       digest: ${{ steps.image.outputs.digest }}
@@ -53,20 +51,41 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - &install_core
-        name: Install the matching JAWS Core client
+      - &core_commit
+        name: Find the Core commit this workflow was called at
+        id: core
         shell: bash
         run: |
           set -euo pipefail
-          archive="jaws-core-${JAWS_CORE_VERSION}-linux-amd64.tar.gz"
-          core="$(mktemp -d "$RUNNER_TEMP/jaws-core.XXXXXX")"
-          cd "$core"
-          base="https://github.com/Jaws-Platform/core/releases/download/${JAWS_CORE_VERSION}"
-          curl -fsSL --retry 3 -o "$archive" "$base/$archive"
-          curl -fsSL --retry 3 -o SHA256SUMS "$base/SHA256SUMS"
-          grep -E "  ${archive}\$" SHA256SUMS | sha256sum --check --strict
-          tar -xzf "$archive" jaws
-          printf '%s\n' "$core" >> "$GITHUB_PATH"
+          token="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=jaws-container-release" | jq -er .value)"
+          claims="$(cut -d. -f2 <<<"$token" | tr '_-' '/+')"
+          while (( ${#claims} % 4 )); do claims+="="; done
+          sha="$(base64 -d <<<"$claims" | jq -er .job_workflow_sha)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+      - &core_checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Jaws-Platform/core
+          ref: ${{ steps.core.outputs.sha }}
+          path: .jaws-core
+          persist-credentials: false
+      - &core_go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .jaws-core/go.mod
+          cache: false
+      - &core_build
+        name: Build the JAWS Core client from the same commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$(mktemp -d "$RUNNER_TEMP/jaws-core.XXXXXX")"
+          (cd .jaws-core && CGO_ENABLED=0 go build -trimpath -o "$bin/jaws" ./cmd/jaws-core)
+          printf '%s\n' "$bin" >> "$GITHUB_PATH"
+      - name: Keep the Core checkout out of the build context
+        run: rm -rf .jaws-core
       - name: Read the build inputs from the project declaration
         id: inputs
         env:
@@ -133,19 +152,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      contents: read
       id-token: write
     outputs:
       release-id: ${{ steps.publication.outputs.release-id }}
     steps:
-      - *install_core
-      - name: Fetch the publishing action of the same Core release
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Jaws-Platform/core
-          ref: ${{ env.JAWS_CORE_VERSION }}
-          path: .jaws-core
-          persist-credentials: false
-          sparse-checkout: .github/actions/publish-image
+      - *core_commit
+      - *core_checkout
+      - *core_go
+      - *core_build
       - name: Install skopeo
         run: |
           sudo apt-get update
