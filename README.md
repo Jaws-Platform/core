@@ -8,11 +8,32 @@
 
 JAWS Core validates platform and project HCL declarations against the pinned JAWS contract. It previews and applies governed requests for private buckets and publishes site changes to a local directory or a bound S3 origin with CloudFront. For container services, it resolves the enrolled route, prepares the Tooling installation and checks dedicated workload hosts.
 
+## Find declarations
+
+Keep one entry per role. The operator supplies a trusted owner checkout independently of the project. From the project root, use this reader with a trusted owner root in `OWNER`.
+
+```sh
+jaws core validate --platform "$OWNER" --print
+jaws core validate --platform "$OWNER"
+jaws core validate --platform "$OWNER" --project /work/docs /work/gateway
+```
+
+| Input | Preferred path in that repository | Legacy root |
+| --- | --- | --- |
+| Required `--platform` | `.jaws/platform.hcl` | `platform.hcl` |
+| HCL `--project` | `.jaws/project.hcl` or `.jaws/jaws.hcl` | `project.hcl` or `jaws.hcl` |
+
+A directory selects exactly one matching entry, with no parent search. Missing, ambiguous, linked or invalid entries fail. Named registries come only from `registries/NAME.hcl` next to the owner entry. When a command needs a project declaration, omitting `--project` searches only the working directory. Use `--print` for owner-only validation. Beacon's `--project` still names an enrolled project.
+
+**Migration.** Move the owner entry and its registries together. Keep the project's existing basename. Explicit HCL files bypass discovery and work with older readers that support the declared version. For example, use `jaws core validate --platform "$OWNER/.jaws/platform.hcl" --project .jaws/project.hcl`. Never derive the owner path from a project checkout. Use separate trusted inputs for repository identity, approvals and operator bindings.
+
+Keep V1 YAML, workflow locations, content directories and mirror prefixes unchanged. Include hidden inputs in checkouts and filters. Package only intended content. Site and mirror publication reject selected files under a `.jaws` directory. Compare normalized policy and preview evidence before switching. Re-review any changed commit, artifact or plan digest. Roll back paths and callers together. This layout uses the existing Contract schemas.
+
 ## Application placement in Contract 0.16.0
 
 This reader requires the matching Contract schemas. During local qualification use a Go workspace with Core as its only main module and a local replacement for the Contract module. Pin and verify the published dependency before releasing Core.
 
-Run `jaws-core validate --platform platform.hcl --print` to inspect the nested enrollment and effective environment kinds. Review with `--project` and the exact matching project declarations to check grants and see shared account references. The ordered active accounts supply placement, each project selects a subset, and each pipeline chooses its complete release route.
+Run `jaws-core validate --platform .jaws/platform.hcl --print` to inspect the nested enrollment and effective environment kinds. Review with `--project` and the exact matching project declarations to check grants and see shared account references. The ordered active accounts supply placement, each project selects a subset, and each pipeline chooses its complete release route.
 
 When a verified Organizations management ID is available, the trusted operator supplies it as `JAWS_VERIFIED_MANAGEMENT_ACCOUNT_ID` in the Core process environment. Never source this value from a submitting project. It adds a physical exclusion and rejects inconsistent registrations. Contacts and workforce also check the observed management ID. Tooling and management accounts are excluded from workload destinations even for operator publications and mirrors. An owner that registers no account of kind `tooling` can name one of its workload accounts as `tooling_account`. That account remains a workload destination, so the provisioning state, the ledger and the executor share it with the workloads it hosts. Registering a tooling account later ends this: Core then rejects a workload account as `tooling_account`. Keep the previous pinned readers for existing work and regenerate reviews when the policy revision changes.
 
@@ -80,10 +101,12 @@ With `jaws` on `PATH` and `fixture` set as above, run the bundled generic local 
 ```sh
 jaws --help
 jaws core preview \
-  --platform "$fixture/platform/platform.hcl" --project "$fixture/project/docs.hcl" \
+  --platform "$fixture/platform" --project "$fixture/project" \
   --repository https://github.com/example-org/product-docs --deployment publish \
   --artifact "$fixture/artifact" --inventory "$fixture/inventory.json"
 ```
+
+For an older archive with a flat fixture, use its matching CLI with `--platform "$fixture/platform/platform.hcl" --project "$fixture/project/docs.hcl"`. New archives use `platform/.jaws/platform.hcl` and `project/.jaws/project.hcl`.
 
 Core reads the example HCL, artifact and inventory. It reports `add` for `assets/site.css`, `overwrite` for `index.html`, and `retain` for `retained/notes.txt` with exit status 0. The release bundles the generic platform and docs project from the pinned contract with the Core preview files. Run `jaws core validate` with the same platform and project paths to review their declared operations.
 
@@ -121,7 +144,7 @@ cp -R "$module_examples/platform" "$module_examples/projects" "$contract_example
 chmod -R u+w "$contract_examples"
 ```
 
-For your own deployment, substitute the paths to your declarations and build and the enrolled repository URL.
+These source exercises use the pinned Go module’s fixture paths. For your own deployment, substitute the paths to your declarations and build and the enrolled repository URL.
 
 ```sh
 ./bin/jaws-core preview \
@@ -220,7 +243,7 @@ Run the preview with the owner-authorized read-only AWS profile. Save the output
 ```sh
 umask 077
 jaws core workforce preview \
-  --platform ./platform/platform.hcl \
+  --platform ./platform/.jaws/platform.hcl \
   --owner-binding ./private/workforce-binding.json \
   --profile workforce-review > ./private/workforce-preview.json
 ```
@@ -268,7 +291,7 @@ The binding's `accounts` must match the platform aliases and IDs. Provide any pr
 
 ```sh
 jaws core contacts preview \
-  --platform /private/platform/platform.hcl \
+  --platform /private/platform/.jaws/platform.hcl \
   --owner-binding /private/platform/contacts-binding.json \
   --profile contacts-reader \
   --out /private/platform/previews/contacts.json
@@ -283,7 +306,7 @@ From Contract v0.15.0, the platform entry file and its registry files may define
 Print the evaluated platform to review what a change to a local actually changes. Compare the output before and after a refactor; identical output means identical policy.
 
 ```sh
-./bin/jaws-core validate --platform platform/platform.hcl --print
+./bin/jaws-core validate --platform platform/.jaws/platform.hcl --print
 ```
 
 Core writes the normalized declaration as JSON with sorted keys and exits with status 0, or reports the first rejected expression as `file:line: field: message` with status 2. A schema error on a computed field also shows the value the expression produced.
@@ -293,7 +316,7 @@ Core writes the normalized declaration as JSON with sorted keys and exits with s
 Before upgrading a v0.5.0 or v0.6.0 installation to named operations, run this Core build against a private copy of the existing platform checkout and a project declaration. The platform entry file loads its registries, so a review of one project checks bindings across every enrollment. This command reads local HCL. Keep its output with the platform owner because it identifies projects and physical AWS accounts.
 
 ```sh
-./bin/jaws-core validate --platform platform/platform.hcl --project projects/api.hcl
+./bin/jaws-core validate --platform platform/.jaws/platform.hcl --project api/.jaws/project.hcl
 ```
 
 For a v0.5.0 or v0.6.0 platform, Core prints any upgrade findings on standard error and exits with status 2 because the pinned schemas require v0.11.0. Each account collision lists the physical ID and the project, environment label and account alias of every affected binding. A custom target, backward step or route ending at staging also produces a diagnostic.
@@ -493,12 +516,12 @@ The physical bucket must be private and versioned. Keep the binding and saved
 plan in the operator workspace.
 
 ```sh
-jaws core mirror preview --platform platform.hcl --project project.hcl \
+jaws core mirror preview --platform "$OWNER/.jaws/platform.hcl" --project ./records/.jaws/project.hcl \
   --repository https://github.com/example/records --job mirror \
   --source ./records --commit "$reviewed_commit" \
   --s3-binding mirror-binding.json --plan mirror-plan.json
 
-jaws core mirror apply --platform platform.hcl --project project.hcl \
+jaws core mirror apply --platform "$OWNER/.jaws/platform.hcl" --project ./records/.jaws/project.hcl \
   --repository https://github.com/example/records --job mirror \
   --source ./records --commit "$reviewed_commit" \
   --s3-binding mirror-binding.json --plan mirror-plan.json \

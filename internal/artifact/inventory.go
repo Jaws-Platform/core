@@ -14,6 +14,17 @@ import (
 
 type Inventory map[string]string
 
+// CheckContentPath protects publication inputs only. Existing destination
+// keys must remain observable for inventory and recovery.
+func CheckContentPath(key string) error {
+	for _, part := range strings.Split(key, "/") {
+		if strings.EqualFold(part, ".jaws") {
+			return fmt.Errorf("cannot publish reserved .jaws content at %q", key)
+		}
+	}
+	return nil
+}
+
 func ValidateKey(key string) error {
 	if !fs.ValidPath(key) || key == "." || strings.ContainsRune(key, '\\') || strings.ContainsFunc(key, func(r rune) bool { return r < 32 || r == 127 }) {
 		return fmt.Errorf("expected a canonical relative file key, got %q", key)

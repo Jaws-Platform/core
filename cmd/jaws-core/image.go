@@ -72,8 +72,8 @@ func runImage(ctx context.Context, args []string, out, stderr io.Writer, open im
 	f.SetOutput(stderr)
 	f.StringVar(&o.plan, "plan", "", "protected review record")
 	if command != "digest" {
-		f.StringVar(&o.platform, "platform", "", "protected platform HCL")
-		f.StringVar(&o.project, "project", "", "project HCL")
+		f.StringVar(&o.platform, "platform", "", platformHelp)
+		f.StringVar(&o.project, "project", ".", projectHelp)
 		f.StringVar(&o.repo, "repository", "", "authenticated repository URL")
 		f.StringVar(&o.operator, "operator", "", "protected operator bindings JSON")
 		f.StringVar(&o.resource, "resource", "", "image repository resource label")
@@ -110,7 +110,7 @@ func runImage(ctx context.Context, args []string, out, stderr io.Writer, open im
 		return err
 	}
 	if o.platform == "" || o.project == "" || o.repo == "" || o.operator == "" || (o.resource == "") == (o.job == "") {
-		return errors.New("supply --platform, --project, --repository, --operator and either --resource or --job")
+		return errors.New("supply --platform, --repository, --operator and either --resource or --job")
 	}
 	hub, err := loadWorkloadPlatform(o.platform)
 	if err != nil {

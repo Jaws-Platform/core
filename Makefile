@@ -1,4 +1,3 @@
-EXAMPLE = examples/docs-site
 CONTRACT_MODULE = github.com/Jaws-Platform/contract
 CONTRACT_EXAMPLES = $(shell go list -m -f '{{.Dir}}/examples' $(CONTRACT_MODULE))
 CLI = ./bin/jaws-core
@@ -12,10 +11,11 @@ setup: contract
 	go build -o $(CLI) ./cmd/jaws-core
 
 demo: setup
-	@$(CLI) preview \
-		--platform "$(CONTRACT_EXAMPLES)/platform/platform.hcl" --project "$(CONTRACT_EXAMPLES)/projects/docs.hcl" \
+	@set -eu; work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; \
+		bash scripts/stage-docs-site.sh "$$work/demo"; \
+		$(CLI) preview --platform "$$work/demo/platform" --project "$$work/demo/project" \
 		--repository https://github.com/example-org/product-docs --deployment publish \
-		--artifact $(EXAMPLE)/artifact --inventory $(EXAMPLE)/inventory.json
+		--artifact "$$work/demo/artifact" --inventory "$$work/demo/inventory.json"
 
 review: setup
 	@$(CLI) validate --platform "$(CONTRACT_EXAMPLES)/platform/platform.hcl" --project "$(CONTRACT_EXAMPLES)/projects"/*.hcl

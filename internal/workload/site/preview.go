@@ -61,6 +61,11 @@ func previewBuild(req Request, build Build, review *ownershipReview) (artifact.I
 	if err != nil {
 		return nil, ownership{}, err
 	}
+	for key := range hashes {
+		if err := artifact.CheckContentPath(key); err != nil {
+			return nil, ownership{}, err
+		}
+	}
 	scope, err := req.ownership(hashes, review.previousFiles())
 	return hashes, scope, err
 }

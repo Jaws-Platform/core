@@ -14,7 +14,7 @@ import (
 	"github.com/Jaws-Platform/core/internal/record"
 )
 
-const verifyHostsUsage = "usage: jaws-core service verify-hosts --platform FILE --bindings FILE"
+const verifyHostsUsage = "usage: jaws-core service verify-hosts --platform FILE|DIR --bindings FILE"
 
 type serviceHost struct {
 	account, service, region, role, instance string
@@ -93,7 +93,7 @@ func verifyServiceHosts(ctx context.Context, args []string, out io.Writer) error
 func inspectServiceHosts(ctx context.Context, args []string, out io.Writer, open openHostObserver) error {
 	flags := flag.NewFlagSet("service verify-hosts", flag.ContinueOnError)
 	flags.SetOutput(out)
-	platform := flags.String("platform", "", "owner platform HCL entry file")
+	platform := flags.String("platform", "", platformHelp)
 	bindings := flags.String("bindings", "", "owner host bindings JSON")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

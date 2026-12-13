@@ -88,7 +88,7 @@ The target account needs the GitHub OIDC provider for `https://token.actions.git
 Run each command from the protected executor with tooling credentials. A preview reads the ledger and changes nothing. Apply reserves the slot, runs the pinned OpenTofu root with its own state, and writes a binding file.
 
 ```sh
-common="--platform platform.hcl --project gateway.hcl --repository https://github.com/example/gateway --operator operator.json"
+common="--platform owner/.jaws/platform.hcl --project gateway/.jaws/project.hcl --repository https://github.com/example/gateway --operator operator.json"
 
 jaws core image preview $common --resource gateway --plan gateway.json
 jaws core image apply   $common --resource gateway --plan gateway.json --binding-out gateway-binding.json

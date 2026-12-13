@@ -25,8 +25,8 @@ func runMirror(ctx context.Context, args []string, out, stderr io.Writer) error 
 	}
 	flags := flag.NewFlagSet("mirror "+args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	platform := flags.String("platform", "", "owner platform HCL file")
-	project := flags.String("project", "", "reviewed project HCL file")
+	platform := flags.String("platform", "", platformHelp)
+	project := flags.String("project", ".", projectHelp)
 	repository := flags.String("repository", "", "full enrolled HTTPS repository URL")
 	job := flags.String("job", "", "enrolled mirror job label")
 	source := flags.String("source", "", "trusted checkout of the enrolled repository")
@@ -47,7 +47,7 @@ func runMirror(ctx context.Context, args []string, out, stderr io.Writer) error 
 		return err
 	}
 	if flags.NArg() != 0 || *platform == "" || *project == "" || *repository == "" || *job == "" || *source == "" || *commit == "" || *binding == "" || *plan == "" || (apply && digest == "") {
-		return fmt.Errorf("supply --platform, --project, --repository, --job, --source, --commit, --s3-binding and --plan, plus --plan-sha256 for apply")
+		return fmt.Errorf("supply --platform, --repository, --job, --source, --commit, --s3-binding and --plan, plus --plan-sha256 for apply")
 	}
 	if err := local.CheckRecordLocation(*plan, "plan", *source); err != nil {
 		return err

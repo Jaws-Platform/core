@@ -122,6 +122,9 @@ func walk(dir *os.File, prefix string, out artifact.Inventory) error {
 }
 
 func OpenBuild(path, directory string) (*Directory, error) {
+	if err := artifact.CheckContentPath(directory); err != nil {
+		return nil, err
+	}
 	root, err := openAt(unix.AT_FDCWD, path, true)
 	if err != nil {
 		return nil, err

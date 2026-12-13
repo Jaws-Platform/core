@@ -21,7 +21,7 @@ import (
 //go:embed service-operator.schema.json
 var serviceOperatorSchema []byte
 
-const prepareUsage = "usage: jaws-core service prepare-tooling --platform FILE --operator FILE --out NEW_DIR [--runtime dynamodb|postgresql]"
+const prepareUsage = "usage: jaws-core service prepare-tooling --platform FILE|DIR --operator FILE --out NEW_DIR [--runtime dynamodb|postgresql]"
 
 func runService(args []string, out, stderr io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
@@ -37,7 +37,7 @@ func runService(args []string, out, stderr io.Writer) error {
 	}
 	flags := flag.NewFlagSet("service prepare-tooling", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	platform := flags.String("platform", "", "platform HCL entry file")
+	platform := flags.String("platform", "", platformHelp)
 	operator := flags.String("operator", "", "owner tooling settings JSON")
 	dir := flags.String("out", "", "new private directory for the review and OpenTofu module")
 	runtime := flags.String("runtime", "dynamodb", "Tooling runtime (postgresql prepares a paused installation)")

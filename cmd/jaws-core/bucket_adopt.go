@@ -56,8 +56,8 @@ func runBucketAdopt(ctx context.Context, command string, args []string, out, std
 	planFile := f.String("plan", "", "protected adoption plan JSON")
 	var platform, project, repository, operator, sigFile *string
 	if command != "adoption-digest" {
-		platform = f.String("platform", "", "protected platform HCL")
-		project = f.String("project", "", "project HCL")
+		platform = f.String("platform", "", platformHelp)
+		project = f.String("project", ".", projectHelp)
 		repository = f.String("repository", "", "authenticated repository URL")
 		operator = f.String("operator", "", "protected operator bindings JSON")
 	}
@@ -82,7 +82,7 @@ func runBucketAdopt(ctx context.Context, command string, args []string, out, std
 		return nil
 	}
 	if *platform == "" || *project == "" || *repository == "" || *operator == "" {
-		return errors.New("supply --platform, --project, --repository and --operator")
+		return errors.New("supply --platform, --repository and --operator")
 	}
 	hub, err := loadWorkloadPlatform(*platform)
 	if err != nil {

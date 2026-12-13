@@ -143,8 +143,8 @@ func runBucket(ctx context.Context, args []string, out, stderr io.Writer, open b
 	var o bucketOptions
 	f := flag.NewFlagSet("bucket "+command, flag.ContinueOnError)
 	f.SetOutput(stderr)
-	f.StringVar(&o.platform, "platform", "", "protected platform HCL")
-	f.StringVar(&o.project, "project", "", "project HCL")
+	f.StringVar(&o.platform, "platform", "", platformHelp)
+	f.StringVar(&o.project, "project", ".", projectHelp)
 	f.StringVar(&o.repo, "repository", "", "authenticated repository URL")
 	f.StringVar(&o.operator, "operator", "", "protected operator bindings JSON")
 	f.StringVar(&o.name, "resource", "", "case-sensitive logical resource name")
@@ -166,7 +166,7 @@ func runBucket(ctx context.Context, args []string, out, stderr io.Writer, open b
 		return err
 	}
 	if f.NArg() != 0 || o.platform == "" || o.project == "" || o.repo == "" || o.operator == "" {
-		return errors.New("supply --platform, --project, --repository and --operator")
+		return errors.New("supply --platform, --repository and --operator")
 	}
 	if command == "bootstrap" && (o.name == "" || o.plan != "") {
 		return errors.New("bootstrap requires --resource for a declared target")

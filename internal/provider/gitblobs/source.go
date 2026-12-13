@@ -49,6 +49,9 @@ func Open(ctx context.Context, root, commit string, paths []string) (*Source, er
 		if !slices.ContainsFunc(paths, func(p string) bool { return strings.HasPrefix(entry, p) }) {
 			continue
 		}
+		if err := artifact.CheckContentPath(entry); err != nil {
+			return nil, err
+		}
 		if err := artifact.ValidateKey(entry); err != nil {
 			return nil, err
 		}

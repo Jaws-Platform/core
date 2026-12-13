@@ -22,7 +22,7 @@ import (
 type contactsObserver func(context.Context, string, contacts.Binding, config.WorkforcePolicy) (awsorganization.Snapshot, contacts.Observed, error)
 
 func runContacts(ctx context.Context, args []string, out, stderr io.Writer, observe contactsObserver) error {
-	const usage = "usage: jaws-core contacts preview --platform FILE --owner-binding FILE --profile NAME --out FILE [--expect-observation SHA256]"
+	const usage = "usage: jaws-core contacts preview --platform FILE|DIR --owner-binding FILE --profile NAME --out FILE [--expect-observation SHA256]"
 	if len(args) == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
 		fmt.Fprintln(out, usage)
 		return nil
@@ -33,7 +33,7 @@ func runContacts(ctx context.Context, args []string, out, stderr io.Writer, obse
 	f := flag.NewFlagSet("contacts preview", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	f.Usage = func() { fmt.Fprintln(stderr, usage); f.PrintDefaults() }
-	platform := f.String("platform", "", "owner-reviewed platform HCL")
+	platform := f.String("platform", "", platformHelp)
 	path := f.String("owner-binding", "", "private owner binding and ownership JSON (mode 0600)")
 	profile := f.String("profile", "", "explicit AWS profile for the bound read-only owner role")
 	output := f.String("out", "", "new preview file inside a private directory")
