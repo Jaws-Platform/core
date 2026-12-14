@@ -100,6 +100,7 @@ func TestServiceBlockProblems(t *testing.T) {
 		{"two builds", named + "build {}\nbuild {}", "project.hcl:6: deployment.release.build: expected one build block without a label", ""},
 		{"no label", named + `stage {}`, "deployment.release.stage: expected a supported block with one quoted label", ""},
 		{"repeated stage", named + "stage \"dev\" {}\nstage \"dev\" {}", "project.hcl:6: deployment.release.stage.dev: duplicate block label, first declared at", ""},
+		{"build attribute", named + `build = {}`, "project.hcl:5: deployment.release.build: expected one build block without a label", ""},
 		{"attribute", named + `stage = []`, "deployment.release.stage: expected a labeled block", ""},
 		{"written name", named + `stage "dev" { name = "qa" }`, "deployment.release.stage.dev.name: unexpected field", ""},
 		{"bad duration", named + "stage \"a\" {}\nstage \"dev\" { healthy_for = \"5 minutes\" }", "project.hcl:6: deployment.release.stage.dev.healthy_for: ", "dditional"},
@@ -166,6 +167,45 @@ func TestTemplateProblems(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// The owner must see the rule they broke, at the value that broke it.
+func TestTemplateFormProblems(t *testing.T) {
+	const prod = "pipelines.hcl:15: pipeline.service-release.stage.prod.healthy_for: "
+	const forms = prod + "expected a value, min and max, one_of, or any = true"
+	for _, tc := range []struct{ from, to, want string }{
+		{`{ min = "5m", max = "30m" }`, `{ min = "5m" }`, forms},
+		{`{ min = "5m", max = "30m" }`, `{ mn = "5m", max = "30m" }`, forms},
+		{`{ min = "5m", max = "30m" }`, `{ min = "5m", max = 30 }`, forms},
+		{`{ min = "5m", max = "30m" }`, `5`, forms},
+		{`{ min = "5m", max = "30m" }`, `""`, prod + "a value is empty"},
+		{`{ min = "5m", max = "30m" }`, `{ any = true }`, prod + "only dockerfile takes any"},
+		{`{ min = "5m", max = "30m" }`, `{ one_of = ["5m", "5m"] }`, prod + `"5m" is listed twice`},
+		{`{ min = "5m", max = "30m" }`, `{ min = "5 m", max = "30m" }`, prod + `"5 m" is not a duration such as 5m`},
+		{`approval    = "platform-owner"`, `check = "image"`, "pipelines.hcl:14: pipeline.service-release.stage.prod.check: only the first stage can run a check"},
+		{`approval    = "platform-owner"`, `aproval = "platform-owner"`, "pipelines.hcl:14: pipeline.service-release.stage.prod.aproval: unexpected field"},
+		{`workload = "container-service"`, "workload = \"container-service\"\n  project_inputs = [\"dockerfile\"]", `pipelines.hcl:3: pipeline.service-release.project_inputs: unexpected field for workload "container-service"`},
+		{`workload = "container-service"`, `workload = "site-publish"`, `: unexpected field for workload "site-publish"`},
+	} {
+		t.Run(tc.to, func(t *testing.T) {
+			_, err := LoadPlatform(filepath.Join(sharedExample(t, "registries/pipelines.hcl", tc.from, tc.to), "platform.hcl"))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+// An older version keeps its own message, not the template's.
+func TestStagesNeedTheirVersion(t *testing.T) {
+	dir := readFiles(t, map[string]string{"platform.hcl": "contract_version = \"0.20.0\"\npipeline \"p\" {\n  workload = \"container-service\"\n  stage \"dev\" { healthy_for = { min = \"5m\" } }\n}\n"})
+	d, err := readDeclaration(dir, "platform")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.validate("platform"); err == nil || strings.Contains(err.Error(), "min and max") {
+		t.Fatal(err)
 	}
 }
 

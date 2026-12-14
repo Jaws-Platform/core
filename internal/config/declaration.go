@@ -166,6 +166,8 @@ func (d *declaration) originReference(expr hclsyntax.Expression, field string) (
 	return map[string]any{"resource": resource.Name, "capability": output.Name}, nil
 }
 
+const oneBuild = "expected one build block without a label"
+
 func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string) (map[string]any, error) {
 	result := map[string]any{}
 	for _, name := range slices.Sorted(maps.Keys(body.Attributes)) {
@@ -173,6 +175,9 @@ func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string
 		field := fieldPath(prefix, name)
 		d.positions[field] = attr.NameRange
 		if slices.Contains(allowed, name) {
+			if name == "build" {
+				return nil, d.problem(field, oneBuild)
+			}
 			return nil, d.problem(field, "expected a labeled block")
 		}
 		var val any
@@ -207,7 +212,7 @@ func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string
 		d.positions[field] = block.TypeRange
 		if name == "build" && slices.Contains(allowed, name) {
 			if _, exists := result[name]; exists || len(block.Labels) != 0 {
-				return nil, d.problem(field, "expected one build block without a label")
+				return nil, d.problem(field, oneBuild)
 			}
 			attrs, err := d.body(block.Body, field, nil)
 			if err != nil {
@@ -291,10 +296,14 @@ func (d *declaration) named(location []string) string {
 	return strings.Join(parts, ".")
 }
 
-// cause follows a schema error to its first detail. A deployment has two
-// forms, and one with stages is judged as the second, which is the service's.
+// cause follows a schema error to its first detail, or to a field name that is
+// not allowed. A deployment has two forms, and one with stages is judged as the
+// second, which is the service's.
 func (d *declaration) cause(v *jsonschema.ValidationError) *jsonschema.ValidationError {
 	for len(v.Causes) > 0 {
+		if _, name := v.ErrorKind.(*kind.PropertyNames); name {
+			return v
+		}
 		next := v.Causes[0]
 		at := v.InstanceLocation
 		if _, forms := v.ErrorKind.(*kind.OneOf); forms && len(v.Causes) == 2 && len(at) == 2 && at[0] == "deployment" {
@@ -487,11 +496,15 @@ func readProjectFile(root *os.Root, name string, blocks ...string) (*declaration
 	if err != nil {
 		return nil, err
 	}
+	return d, d.readLiteral(blocks...)
+}
+
+func (d *declaration) readLiteral(blocks ...string) error {
 	d.project = true
 	if err := d.literalOnly(); err != nil {
-		return nil, err
+		return err
 	}
-	return d, d.read(blocks)
+	return d.read(blocks)
 }
 
 func (d *declaration) validate(typ string) error {
@@ -524,7 +537,26 @@ func (d *declaration) validate(typ string) error {
 		var v *jsonschema.ValidationError
 		if errors.As(err, &v) {
 			v = d.cause(v)
+			if _, key := v.ErrorKind.(*kind.PropertyNames); key {
+				if one, err := c.Compile(name + "#/$defs/pipeline"); err == nil {
+					if err := d.pipelineFields(one); err != nil {
+						return err
+					}
+				}
+				for len(v.Causes) > 0 {
+					v = v.Causes[0]
+				}
+			}
 			parts := v.InstanceLocation
+			if len(parts) > 1 && parts[0] == "pipeline" && writesPipelines(version) {
+				entries, _ := d.data["pipeline"].(map[string]any)
+				if fields, _ := entries[parts[1]].(map[string]any); fields["stage"] != nil && fields["workload"] == "container-service" {
+					// The contract's package explains its own limits better.
+					if _, err := d.template(parts[1], fields); err != nil {
+						return err
+					}
+				}
+			}
 			if extra, ok := v.ErrorKind.(*kind.AdditionalProperties); ok && len(extra.Properties) > 0 {
 				parts = append(slices.Clone(parts), extra.Properties[0])
 			}
@@ -532,6 +564,24 @@ func (d *declaration) validate(typ string) error {
 			return d.problem(field, "%s%s", v, d.evaluated(field))
 		}
 		return err
+	}
+	return nil
+}
+
+// pipelineFields reports a field that a pipeline's workload does not take. It
+// checks one pipeline at a time because jsonschema v6.0.3 does not copy the
+// location of a property name error, and checking the next block overwrites it.
+func (d *declaration) pipelineFields(schema *jsonschema.Schema) error {
+	entries, _ := d.data["pipeline"].(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		var v *jsonschema.ValidationError
+		if !errors.As(schema.Validate(entries[name]), &v) {
+			continue
+		}
+		if bad, ok := d.cause(v).ErrorKind.(*kind.PropertyNames); ok {
+			fields, _ := entries[name].(map[string]any)
+			return d.problem("pipeline."+name+"."+bad.Property, "unexpected field for workload %q", fields["workload"])
+		}
 	}
 	return nil
 }

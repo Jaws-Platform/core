@@ -78,7 +78,7 @@ func TestInputsChecksTheCopy(t *testing.T) {
 		not                  string
 	}{
 		{"value outside the range", "project", `"5m" `, `"2m" `, []string{`project.hcl:18: deployment.release.stage.prod.healthy_for: "2m" is below the template's range, 5m to 30m`}, ""},
-		{"another pipeline", "project", `pipeline = "service-release"`, `pipeline = "other"`, []string{"project.hcl:5: deployment.release.pipeline: "}, ""},
+		{"another pipeline", "project", `pipeline = "service-release"`, `pipeline = "other"`, []string{`project.hcl:5: deployment.release.pipeline: "other" is not the pipeline in `, `pipeline.hcl, "service-release"; a copy holds one pipeline`}, "bound to this deployment"},
 		{"old copy", "pipeline", "0.22.0", "0.20.0", []string{"pipeline.hcl:2: contract_version: the project uses 0.22.0; " + ask + "a new copy"}, ""},
 		{"another block", "pipeline", "\npipeline ", "\naccount \"a\" {}\npipeline ", []string{"pipeline.hcl:4: account: "}, ""},
 		{"another field", "pipeline", "\npipeline ", "\ntooling_account = \"a\"\npipeline ", []string{"pipeline.hcl:4: tooling_account: unexpected field"}, ""},
@@ -86,6 +86,10 @@ func TestInputsChecksTheCopy(t *testing.T) {
 		{"old inputs", "pipeline", `workload = "container-service"`, "workload = \"container-service\"\n  project_inputs = []", []string{"pipeline.hcl:6: pipeline.service-release.project_inputs: unexpected field"}, ""},
 		{"another workload", "pipeline", `"container-service"`, `"site-publish"`, []string{"pipeline.hcl:5: pipeline.service-release.workload: "}, ""},
 		{"unusable template", "pipeline", `min = "5m"`, `min = "45m"`, []string{`pipeline.service-release.stage.prod.healthy_for: min "45m" is above max "30m"`}, "project.hcl"},
+		{"newer copy", "pipeline", "\"0.22.0\"\n", "\"0.23.0\"\nnotify \"a\" {}\n", []string{"pipeline.hcl:2: contract_version: the project uses 0.22.0; " + ask + "a new copy"}, "notify"},
+		{"broken copy", "pipeline", "pipeline \"service-release\" {", "pipeline \"service-release\" {{", []string{"pipeline.hcl", ask + "a new copy"}, ""},
+		{"misspelled step", "pipeline", "approval ", "aproval ", []string{"pipeline.hcl:17: pipeline.service-release.stage.prod.aproval: unexpected field", ask + "a new copy"}, ""},
+		{"half a range", "pipeline", `, max = "30m"`, "", []string{"pipeline.hcl:18: pipeline.service-release.stage.prod.healthy_for: expected a value, min and max", ask + "a new copy"}, ""},
 		{"expression", "pipeline", `"platform-owner"`, "local.who", []string{"pipeline.hcl:17: pipeline.service-release.stage.prod.approval: expected a literal value"}, ""},
 		{"inputs in place of a pipeline", "project", "deployment \"release\" {", "deployment \"release\" {\n  inputs = { dockerfile = \"Dockerfile\" }\n}\ndeployment \"other\" {", []string{"project.hcl:4: deployment.release: from Contract 0.22.0 a service writes out its pipeline in place of inputs"}, ""},
 	} {

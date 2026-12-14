@@ -1,6 +1,8 @@
 package config
 
 import (
+	"path/filepath"
+
 	templates "github.com/Jaws-Platform/contract/pipeline"
 
 	"github.com/Jaws-Platform/core/internal/artifact"
@@ -53,6 +55,10 @@ func ReadContainerBuild(path, deployment string) (ContainerBuild, error) {
 		if err != nil {
 			return build, err
 		}
+		if written.Pipeline != pipeline {
+			return build, proj.problem("deployment."+deployment+".pipeline", "%q is not the pipeline in %s, %q; a copy holds one pipeline",
+				written.Pipeline, filepath.Join(root.Name(), templateCopy), pipeline)
+		}
 		if err := d.fit(deployment, pipeline, t, *written); err != nil {
 			return build, err
 		}
@@ -61,7 +67,7 @@ func ReadContainerBuild(path, deployment string) (ContainerBuild, error) {
 		}
 		return ContainerBuild{Project: proj.Name, Deployment: deployment, Dockerfile: written.Build.Dockerfile, Pipeline: written}, nil
 	}
-	if version == "0.22.0" {
+	if writesPipelines(version) {
 		return build, proj.problem("deployment."+deployment, "from Contract 0.22.0 a service writes out its pipeline in place of inputs")
 	}
 	where := "deployment." + deployment + ".inputs"

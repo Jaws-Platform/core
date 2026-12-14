@@ -50,17 +50,33 @@ const templateCopy = "pipeline.hcl"
 
 // readTemplateCopy reads the file TemplateFile writes, from the directory that
 // holds the project's declaration, and returns the pipeline's name and template.
+// Only the owner can correct it, so every failure says to ask for a new one.
 func readTemplateCopy(root *os.Root, version string) (string, templates.Template, error) {
-	var none templates.Template
+	path := filepath.Join(root.Name(), templateCopy)
 	if _, err := root.Lstat(templateCopy); errors.Is(err, os.ErrNotExist) {
-		return "", none, fmt.Errorf("%s: missing; ask your platform owner for the output of jaws core template", filepath.Join(root.Name(), templateCopy))
+		return "", templates.Template{}, fmt.Errorf("%s: missing; ask your platform owner for the output of jaws core template", path)
 	}
-	d, err := readProjectFile(root, templateCopy, "pipeline")
+	name, t, err := parseTemplateCopy(root, version)
+	if err != nil {
+		return "", templates.Template{}, errors.Join(err, fmt.Errorf("%s: this file is generated; ask your platform owner for a new copy", path))
+	}
+	return name, t, nil
+}
+
+func parseTemplateCopy(root *os.Root, version string) (string, templates.Template, error) {
+	var none templates.Template
+	d, err := parseDeclaration(root, templateCopy)
 	if err != nil {
 		return "", none, err
 	}
-	if d.data["contract_version"] != version {
+	// Another version may have blocks this one cannot read, so look first.
+	if got, err := d.header("contract_version"); err != nil {
+		return "", none, err
+	} else if got != version {
 		return "", none, d.problem("contract_version", "the project uses %s; ask your platform owner for a new copy", version)
+	}
+	if err := d.readLiteral("pipeline"); err != nil {
+		return "", none, err
 	}
 	if err := d.only("", d.data, "contract_version", "pipeline"); err != nil {
 		return "", none, err
@@ -78,15 +94,8 @@ func readTemplateCopy(root *os.Root, version string) (string, templates.Template
 	if fields["workload"] != "container-service" {
 		return "", none, d.problem(field+".workload", "expected \"container-service\"")
 	}
-	t, err := decodeTemplate(fields)
-	if err != nil {
-		return "", none, d.problem(field, "%v", err)
-	}
-	var findings []error
-	for _, problem := range t.Problems() {
-		findings = append(findings, d.problem(fieldPath(field, problem.Field), "%s", problem.Message))
-	}
-	return name, t, errors.Join(findings...)
+	t, err := d.template(name, fields)
+	return name, t, err
 }
 
 // only refuses every field but those named.

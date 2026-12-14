@@ -37,13 +37,9 @@ func (p *Platform) readTemplates() error {
 			continue
 		}
 		field := "pipeline." + name
-		t, err := decodeTemplate(fields)
+		t, err := p.template(name, fields)
 		if err != nil {
-			findings = append(findings, p.problem(field, "%v", err))
-			continue
-		}
-		for _, problem := range t.Problems() {
-			findings = append(findings, p.problem(fieldPath(field, problem.Field), "%s", problem.Message))
+			findings = append(findings, err)
 		}
 		pipe := p.Pipelines[name]
 		pipe.Template = &t
@@ -61,19 +57,63 @@ func (p *Platform) readTemplates() error {
 	return errors.Join(findings...)
 }
 
-// decodeTemplate reads the template in one normalized pipeline block.
-func decodeTemplate(fields map[string]any) (templates.Template, error) {
+// template reads the template in one normalized pipeline block and reports
+// everything that makes it unusable, each at its own line.
+func (d *declaration) template(name string, fields map[string]any) (templates.Template, error) {
+	var t templates.Template
+	var findings []error
+	field := "pipeline." + name
 	only := map[string]any{}
-	for _, key := range []string{"build", "stage"} {
-		if value, ok := fields[key]; ok {
-			only[key] = value
+	if build, ok := fields["build"].(map[string]any); ok {
+		only["build"] = build
+		findings = append(findings, d.rules(field+".build", build, "dockerfile", "check")...)
+	}
+	if stages, ok := fields["stage"].([]any); ok {
+		only["stage"] = stages
+		for _, stage := range stages {
+			steps, _ := stage.(map[string]any)
+			findings = append(findings, d.rules(field+".stage."+stageName(stage), steps, "approval", "check", "healthy_for")...)
 		}
+	}
+	if len(findings) > 0 {
+		return t, errors.Join(findings...)
 	}
 	raw, err := json.Marshal(only)
 	if err != nil {
-		return templates.Template{}, err
+		return t, err
 	}
-	return templates.DecodeTemplate(raw)
+	if t, err = templates.DecodeTemplate(raw); err != nil {
+		return t, d.problem(field, "%v", err)
+	}
+	for _, problem := range t.Problems() {
+		at := fieldPath(field, problem.Field)
+		findings = append(findings, d.problem(at, "%s%s", problem.Message, d.evaluated(at)))
+	}
+	return t, errors.Join(findings...)
+}
+
+// rules checks the form of each value in one block of a template. The decoder
+// knows the forms but not which field it is reading.
+func (d *declaration) rules(prefix string, fields map[string]any, names ...string) []error {
+	var findings []error
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		if name == "name" {
+			continue // the stage's label
+		}
+		field := fieldPath(prefix, name)
+		var rule templates.Rule
+		raw, err := json.Marshal(fields[name])
+		switch {
+		case !slices.Contains(names, name):
+			findings = append(findings, d.problem(field, "unexpected field"))
+		case fields[name] == "":
+			findings = append(findings, d.problem(field, "a value is empty"))
+		case err != nil || json.Unmarshal(raw, &rule) != nil:
+			// Every wrong form gets the package's message for an empty one.
+			findings = append(findings, d.problem(field, "%v%s", json.Unmarshal([]byte("{}"), &rule), d.evaluated(field)))
+		}
+	}
+	return findings
 }
 
 func approverNames(rule *templates.Rule) []string {
