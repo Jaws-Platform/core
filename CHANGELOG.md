@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.0](https://github.com/Jaws-Platform/core/compare/v0.35.0...v0.36.0) (2026-12-14)
+
+
+### Features
+
+* **cli:** review and operate managed gpu jobs through beacon ([012c911](https://github.com/Jaws-Platform/core/commit/012c911c454258e23a6615daa930c131babbdd88))
+
 ## [0.35.0](https://github.com/Jaws-Platform/core/compare/v0.34.0...v0.35.0) (2026-12-13)
 
 
