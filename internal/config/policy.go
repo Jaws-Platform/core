@@ -109,6 +109,7 @@ type operation struct {
 	operationBinding `json:"-"`
 	Uses             string // flat pipeline grants in 0.5.0 and 0.6.0
 	Inputs           map[string]any
+	Written          *templates.Project `json:"-"` // set from Contract 0.22.0 for a service
 }
 
 type Project struct {
@@ -314,8 +315,25 @@ func (p *Platform) loadProject(d *declaration, repo string) (*Project, error) {
 				}
 				op.operationBinding = binding
 			}
-			ops[name] = op
 			pipe := p.Pipelines[op.Pipeline]
+			if kind == "deployment" {
+				written, err := d.serviceProject(name)
+				if err != nil {
+					return nil, err
+				}
+				switch {
+				case written == nil && pipe.Template != nil:
+					return nil, proj.problem(field, "this deployment writes out its pipeline, %q, in place of inputs", op.Pipeline)
+				case written != nil && pipe.Template == nil:
+					return nil, proj.problem(field, "%q is not a service pipeline; use inputs", op.Pipeline)
+				case written != nil:
+					if err := d.fit(name, op.Pipeline, *pipe.Template, *written); err != nil {
+						return nil, err
+					}
+				}
+				op.Written = written
+			}
+			ops[name] = op
 			for _, input := range pipe.Inputs {
 				if _, ok := op.Inputs[input]; !ok {
 					return nil, proj.problem(field+".inputs", "missing required input %q", input)

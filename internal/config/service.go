@@ -83,3 +83,32 @@ func approverNames(rule *templates.Rule) []string {
 	}
 	return []string{rule.Value}
 }
+
+// serviceProject returns the pipeline a deployment writes out, or nil for a
+// deployment that has inputs.
+func (d *declaration) serviceProject(deployment string) (*templates.Project, error) {
+	entries, _ := d.data["deployment"].(map[string]any)
+	fields, _ := entries[deployment].(map[string]any)
+	if fields["stage"] == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	project, err := templates.DecodeProject(raw)
+	if err != nil {
+		return nil, d.problem("deployment."+deployment, "%v", err)
+	}
+	return &project, nil
+}
+
+// fit reports every difference between a written pipeline and the template
+// called name, each at its own line.
+func (d *declaration) fit(deployment, name string, t templates.Template, p templates.Project) error {
+	var findings []error
+	for _, problem := range templates.Fit(name, t, p) {
+		findings = append(findings, d.problem(fieldPath("deployment."+deployment, problem.Field), "%s", problem.Message))
+	}
+	return errors.Join(findings...)
+}

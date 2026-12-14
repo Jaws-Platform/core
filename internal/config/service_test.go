@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/Jaws-Platform/contract/examples"
+	templates "github.com/Jaws-Platform/contract/pipeline"
+	"github.com/hashicorp/hcl/v2"
 )
 
 // readFiles writes files into a new directory and returns it.
@@ -215,5 +218,106 @@ func TestToolingShowsTemplateSteps(t *testing.T) {
 	}
 	if len(stages) != 2 || stages[0].Target != "dev" || stages[1].Target != "prod" || stages[0].Approval != nil {
 		t.Fatalf("%s", raw)
+	}
+}
+
+func TestSharedPipelineCases(t *testing.T) {
+	raw, err := fs.ReadFile(examples.Files(), "pipelines/cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name, Pipeline    string
+		Template, Project json.RawMessage
+		Problems          []templates.Problem
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) < 20 {
+		t.Fatalf("only %d cases", len(cases))
+	}
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			template, err := templates.DecodeTemplate(tc.Template)
+			if err != nil {
+				t.Fatal(err)
+			}
+			project, err := templates.DecodeProject(tc.Project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := &declaration{path: "project.hcl", positions: map[string]hcl.Range{}}
+			err = d.fit("release", tc.Pipeline, template, project)
+			if (err != nil) != (len(tc.Problems) > 0) {
+				t.Fatalf("want %d problems, got %v", len(tc.Problems), err)
+			}
+			for _, problem := range tc.Problems {
+				if want := fieldPath("deployment.release", problem.Field) + ": " + problem.Message; !strings.Contains(err.Error(), want) {
+					t.Errorf("missing %q in %v", want, err)
+				}
+			}
+		})
+	}
+}
+
+func loadCatalog(t *testing.T, edits ...string) (*Project, error) {
+	t.Helper()
+	dir := sharedExample(t, edits...)
+	p, err := LoadPlatform(filepath.Join(dir, "platform.hcl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.LoadProject(filepath.Join(dir, "requests", "catalog-api.hcl"), "")
+}
+
+func TestProjectFitNamesTheLine(t *testing.T) {
+	const file = "requests/catalog-api.hcl"
+	project, err := loadCatalog(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if written := project.Deployment["release"].Written; written == nil || written.Stages[1].HealthyFor != "5m" {
+		t.Fatalf("got %+v", written)
+	}
+	_, err = loadCatalog(t, file, `"5m" `, `"2m" `)
+	if want := `catalog-api.hcl:18: deployment.release.stage.prod.healthy_for: "2m" is below the template's range, 5m to 30m`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("want %q, got %v", want, err)
+	}
+	_, err = loadCatalog(t, file, `approval    = "platform-owner"`, "")
+	if want := `catalog-api.hcl:16: deployment.release.stage.prod: missing step "approval"; the template requires "platform-owner"`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("want %q, got %v", want, err)
+	}
+}
+
+func TestProjectFitReportsEverything(t *testing.T) {
+	const file = "requests/catalog-api.hcl"
+	_, err := loadCatalog(t, file, `"5m" `, `"2m" `, file, `approval    = "platform-owner"`, "")
+	if err == nil || len(strings.Split(err.Error(), "\n")) != 2 {
+		t.Fatal(err)
+	}
+}
+
+func TestServiceFormsDoNotMix(t *testing.T) {
+	_, err := loadCatalog(t, "requests/catalog-api.hcl", "deployment \"release\" {", "deployment \"release\" {\n  inputs = { dockerfile = \"Dockerfile\" }\n}\n/*", "requests/catalog-api.hcl", "# after the deploy\n  }\n}", "*/")
+	if want := `deployment.release: this deployment writes out its pipeline, "service-release", in place of inputs`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("want %q, got %v", want, err)
+	}
+
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, examples.Files()); err != nil {
+		t.Fatal(err)
+	}
+	p, err := LoadPlatform(filepath.Join(dir, "placements", "platform.hcl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "docs.hcl")
+	if err := os.WriteFile(path, []byte("contract_version = \"0.22.0\"\nproject = \"docs\"\ndeployment \"publish\" {\n  pipeline = \"x\"\n  stage \"dev\" {}\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.LoadProject(path, "")
+	if err == nil || !strings.Contains(err.Error(), `docs.hcl:3: deployment.publish: "`) || !strings.Contains(err.Error(), `" is not a service pipeline; use inputs`) {
+		t.Fatal(err)
 	}
 }
