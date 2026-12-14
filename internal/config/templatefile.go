@@ -2,7 +2,11 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -40,6 +44,59 @@ func (p *Platform) TemplateFile(project, deployment string) ([]byte, error) {
 	}
 	out.WriteString("}\n")
 	return out.Bytes(), nil
+}
+
+const templateCopy = "pipeline.hcl"
+
+// readTemplateCopy reads the file TemplateFile writes, from the directory that
+// holds the project's declaration, and returns the pipeline's name and template.
+func readTemplateCopy(root *os.Root, version string) (string, templates.Template, error) {
+	var none templates.Template
+	if _, err := root.Lstat(templateCopy); errors.Is(err, os.ErrNotExist) {
+		return "", none, fmt.Errorf("%s: missing; ask your platform owner for the output of jaws core template", filepath.Join(root.Name(), templateCopy))
+	}
+	d, err := readProjectFile(root, templateCopy, "pipeline")
+	if err != nil {
+		return "", none, err
+	}
+	if d.data["contract_version"] != version {
+		return "", none, d.problem("contract_version", "the project uses %s; ask your platform owner for a new copy", version)
+	}
+	if err := d.only("", d.data, "contract_version", "pipeline"); err != nil {
+		return "", none, err
+	}
+	entries, _ := d.data["pipeline"].(map[string]any)
+	if len(entries) != 1 {
+		return "", none, d.problem("pipeline", "expected one pipeline block")
+	}
+	name := slices.Collect(maps.Keys(entries))[0]
+	field := "pipeline." + name
+	fields := entries[name].(map[string]any)
+	if err := d.only(field, fields, "workload", "build", "stage"); err != nil {
+		return "", none, err
+	}
+	if fields["workload"] != "container-service" {
+		return "", none, d.problem(field+".workload", "expected \"container-service\"")
+	}
+	t, err := decodeTemplate(fields)
+	if err != nil {
+		return "", none, d.problem(field, "%v", err)
+	}
+	var findings []error
+	for _, problem := range t.Problems() {
+		findings = append(findings, d.problem(fieldPath(field, problem.Field), "%s", problem.Message))
+	}
+	return name, t, errors.Join(findings...)
+}
+
+// only refuses every field but those named.
+func (d *declaration) only(prefix string, fields map[string]any, names ...string) error {
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		if !slices.Contains(names, name) {
+			return d.problem(fieldPath(prefix, name), "unexpected field")
+		}
+	}
+	return nil
 }
 
 type step struct {

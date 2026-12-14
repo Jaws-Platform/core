@@ -433,16 +433,12 @@ func readDeclaration(path, typ string) (*declaration, error) {
 		return nil, err
 	}
 	defer root.Close()
+	if typ != "platform" {
+		return readProjectFile(root, name, "deployment", "job", "resource")
+	}
 	d, err := parseDeclaration(root, name)
 	if err != nil {
 		return nil, err
-	}
-	if typ != "platform" {
-		d.project = true
-		if err := d.literalOnly(); err != nil {
-			return nil, err
-		}
-		return d, d.read([]string{"deployment", "job", "resource"})
 	}
 	version, err := d.header("contract_version")
 	if err != nil {
@@ -482,6 +478,20 @@ func readDeclaration(path, typ string) (*declaration, error) {
 		return nil, err
 	}
 	return d, d.loadRegistries(regs)
+}
+
+// readProjectFile reads a file that a project keeps, in which every value is
+// literal.
+func readProjectFile(root *os.Root, name string, blocks ...string) (*declaration, error) {
+	d, err := parseDeclaration(root, name)
+	if err != nil {
+		return nil, err
+	}
+	d.project = true
+	if err := d.literalOnly(); err != nil {
+		return nil, err
+	}
+	return d, d.read(blocks)
 }
 
 func (d *declaration) validate(typ string) error {

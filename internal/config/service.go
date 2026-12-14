@@ -63,9 +63,11 @@ func (p *Platform) readTemplates() error {
 
 // decodeTemplate reads the template in one normalized pipeline block.
 func decodeTemplate(fields map[string]any) (templates.Template, error) {
-	only := map[string]any{"stage": fields["stage"]}
-	if build, ok := fields["build"]; ok {
-		only["build"] = build
+	only := map[string]any{}
+	for _, key := range []string{"build", "stage"} {
+		if value, ok := fields[key]; ok {
+			only[key] = value
+		}
 	}
 	raw, err := json.Marshal(only)
 	if err != nil {
