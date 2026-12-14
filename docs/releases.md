@@ -2,7 +2,7 @@
 
 From Contract 0.22.0 a service writes out its pipeline, and Beacon takes each release through it: deploy, check, approval, healthy period, and back to the previous image when something fails. This page is for the platform owner. Projects read [Release a container service from CI](container-release.md).
 
-**You need a Beacon newer than v0.13.0 and a Worker newer than v0.11.0.** Earlier ones do not run pipelines. [What Beacon does with a release](https://github.com/Jaws-Platform/beacon/blob/main/docs/releases.md) · [What the Worker checks for itself](https://github.com/Jaws-Platform/worker/blob/main/docs/releases.md)
+**You need a Beacon newer than v0.13.0 and a Worker newer than v0.11.0.** Earlier ones do not run pipelines. To approve from your own machine, or to let GitHub's runners follow a release, you also need a Release Tooling newer than v0.6.1, which opens those routes on the public API. [What Beacon does with a release](https://github.com/Jaws-Platform/beacon/blob/main/docs/releases.md) · [What the Worker checks for itself](https://github.com/Jaws-Platform/worker/blob/main/docs/releases.md)
 
 ## Enroll a deployment
 
@@ -54,11 +54,14 @@ Keep the private key in that file, or in the macOS keychain. For the keychain, c
 ```sh
 openssl pkey -in approver.pem -outform DER | tail -c 32 | base64 | pbcopy
 security add-generic-password -a "$USER" -s catalog-approver -w
+pbcopy < /dev/null
 ```
+
+The last command clears the clipboard. Then keep `approver.pem` somewhere safe and offline, or delete it: either copy can approve releases.
 
 ## Approve a release
 
-Set `JAWS_BEACON_URL` to your Beacon API and use an AWS role that may approve.
+Set `JAWS_BEACON_URL` to your Beacon API and use an AWS role with the Beacon roles `reader` and `issuer`.
 
 ```sh
 jaws beacon approve --project catalog-api --operation-id "$RELEASE" --keychain catalog-approver
@@ -82,7 +85,7 @@ Approve this release for prod? [y/N]
 
 Your key signs exactly what is shown, on your machine, and only after you answer `y`. Use `--key-file approver.pem` for a key in a file. `--expires-in` is how long the deploy may wait to begin, 24 hours unless you say otherwise.
 
-Beacon cannot check a signature. The Worker does, before it deploys. If you signed with another key, the release waits again and says so.
+Beacon cannot check a signature. The Worker does, before it deploys. If you signed with another key, the release waits again and says so. Once the command says `Beacon has the approval`, the deploy can begin.
 
 ## Follow, cancel and retry
 

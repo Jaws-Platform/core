@@ -137,7 +137,10 @@ func TestReleaseAnswersThatAreNotTheRelease(t *testing.T) {
     "operation_id"`, `"project": "climate",
     "operation_id"`},
 		"another release": {sampleRelease, strings.Replace(sampleRelease, "1", "2", 1)},
-		"a new status":    {`"status": "waiting"`, `"status": "resting"`},
+		"control characters": {`"deployment": "release",
+    "reason"`, `"deployment": "release\u001b[2J",
+    "reason"`},
+		"a new status": {`"status": "waiting"`, `"status": "resting"`},
 		"a missing stage": {`"name": "prod",
             "state"`, `"name": "qa",
             "state"`},
@@ -252,9 +255,9 @@ func TestRetryAndCancelShowTheReleaseAfterwards(t *testing.T) {
 
 func waitFor(t *testing.T, code int, answers []answer, more ...string) (out, stderr string, asked int) {
 	t.Helper()
-	poll := releasePoll
-	releasePoll = time.Millisecond
-	t.Cleanup(func() { releasePoll = poll })
+	poll, patience := releasePoll, releasePatience
+	releasePoll, releasePatience = time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { releasePoll, releasePatience = poll, patience })
 	beacon := newBeacon(t, map[string][]answer{"GET " + samplePath: answers})
 	out, stderr = beaconCLI(t, code, append([]string{"status", "--project", "weather", "--operation-id", sampleRelease, "--wait"}, more...)...)
 	return out, stderr, len(beacon.requests)
@@ -269,8 +272,8 @@ func TestWaitEndsWhenTheReleaseDoes(t *testing.T) {
 	}{
 		{"completed", 0, ": completed\n"}, {"waiting", 0, "prod needs an approval."}, {"check-failed", 1, "The image's check failed in dev."}, {"target-down", 1, "Nothing runs in dev."},
 	} {
-		out, stderr, asked := waitFor(t, tc.code, []answer{healthy, healthy, down, down, healthy, {200, sample(t, tc.last)}})
-		if asked != 6 || stderr != "" || !strings.Contains(out, tc.words) || strings.Count(out, "prod: healthy\n") != 1 || strings.Count(out, "STAGE") != 1 {
+		out, stderr, asked := waitFor(t, tc.code, []answer{healthy, healthy, down, down, down, down, healthy, {200, sample(t, tc.last)}})
+		if asked != 8 || stderr != "" || !strings.Contains(out, tc.words) || strings.Count(out, "prod: healthy\n") != 1 || strings.Count(out, "STAGE") != 1 {
 			t.Errorf("%s: asked %d times\n%s%s", tc.last, asked, out, stderr)
 		}
 	}
@@ -280,8 +283,23 @@ func TestWaitEndsWhenTheReleaseDoes(t *testing.T) {
 			t.Error(out)
 		}
 	}
-	if _, stderr, asked := waitFor(t, 2, []answer{healthy, down}); asked != 4 || !strings.Contains(stderr, "HTTP 503") {
+}
+
+func TestWaitGivesUp(t *testing.T) {
+	healthy := answer{200, sample(t, "healthy")}
+	// A refusal will not go away. A Beacon that restarts will come back.
+	refused := answer{403, `{"error":"forbidden"}`}
+	if _, stderr, asked := waitFor(t, 2, []answer{refused}); asked != 3 || !strings.Contains(stderr, "HTTP 403") {
 		t.Errorf("asked %d times: %s", asked, stderr)
+	}
+	file := filepath.Join(t.TempDir(), "summary.md")
+	out, stderr, asked := waitFor(t, 2, []answer{healthy, {503, "no"}}, "--summary", file)
+	if asked < 5 || !strings.Contains(stderr, "HTTP 503") || !strings.Contains(stderr, "no answer") {
+		t.Errorf("asked %d times: %s%s", asked, out, stderr)
+	}
+	// What was known last, so that the job's page still names the release.
+	if got := read(t, file); !strings.Contains(got, "release `"+sampleRelease+"`") || !strings.Contains(got, "Beacon stopped answering") {
+		t.Error(got)
 	}
 }
 

@@ -10,8 +10,9 @@ import (
 	"time"
 )
 
-// releasePoll is the time between two looks at a release. Tests shorten it.
-var releasePoll = 15 * time.Second
+// releasePoll is the time between two looks at a release. releasePatience is how
+// long Beacon may give no answer, which covers a restart. Tests shorten both.
+var releasePoll, releasePatience = 15 * time.Second, 10 * time.Minute
 
 // errReleaseNotCompleted ends a command with status 1 and no message: what the
 // release says about itself is already printed.
@@ -24,16 +25,23 @@ var errReleaseNotCompleted = errors.New("the release did not complete")
 func waitForRelease(project, id string, limit time.Duration, summary string, out io.Writer) error {
 	path := "/v1/projects/" + project + "/operations/" + id
 	end := time.Now().Add(limit)
-	last, failures := "", 0
+	last, refusals, answered := "", 0, time.Now()
 	var r *beaconRelease
 	for {
-		got, err := releaseAnswer(http.MethodGet, path, nil, project, id)
+		got, err := readRelease(path, project, id)
 		if err != nil {
-			if failures++; failures == 3 || errors.Is(err, errNoRelease) {
+			var refusal *beaconRefusal
+			if errors.As(err, &refusal) && refusal.status < http.StatusInternalServerError {
+				refusals++
+			}
+			if refusals == 3 || errors.Is(err, errNoRelease) {
 				return err
 			}
+			if silent := time.Since(answered); silent >= releasePatience {
+				return errors.Join(fmt.Errorf("no answer about the release for %s: %w", silent.Round(time.Second), err), lastKnown(summary, r))
+			}
 		} else {
-			r, failures = got, 0
+			r, refusals, answered = got, 0, time.Now()
 			if now := r.Stage + ": " + r.Step; r.Status == "running" && now != last {
 				fmt.Fprintln(out, now)
 				last = now
@@ -67,6 +75,14 @@ func waitForRelease(project, id string, limit time.Duration, summary string, out
 		return nil
 	}
 	return errReleaseNotCompleted
+}
+
+// lastKnown leaves what was known of a release on the job's page.
+func lastKnown(summary string, r *beaconRelease) error {
+	if summary == "" || r == nil {
+		return nil
+	}
+	return appendFile(summary, r.markdown()+"\n**Beacon stopped answering.** This is what was known last. The release goes on without this job.\n")
 }
 
 func appendFile(path, text string) error {

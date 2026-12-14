@@ -68,7 +68,7 @@ func beaconApprove(args []string, in io.Reader, out, stderr io.Writer) (bool, er
 	}
 
 	path := "/v1/projects/" + *project + "/operations/" + *id
-	r, err := releaseAnswer(http.MethodGet, path, nil, *project, *id)
+	r, err := readRelease(path, *project, *id)
 	if err != nil {
 		return false, err
 	}
@@ -95,24 +95,38 @@ func beaconApprove(args []string, in io.Reader, out, stderr io.Writer) (bool, er
 	if err != nil {
 		return false, err
 	}
-	if r, err = releaseAnswer(http.MethodPost, path+"/approval", body, *project, *id); err != nil {
-		return false, err
+	status, data, err := beaconRequest(http.MethodPost, path+"/approval", body)
+	if err != nil {
+		return false, fmt.Errorf("%w. Beacon may have the approval: look with jaws beacon status", err)
+	}
+	if status != http.StatusAccepted {
+		return false, beaconFailure(status, data)
+	}
+	var accepted struct {
+		Status string `json:"status"`
+	}
+	if json.Unmarshal(data, &accepted) != nil || accepted.Status != "awaiting_verification" {
+		return false, errors.New("Beacon gave an unknown answer. It may have the approval: look with jaws beacon status")
 	}
 	// Beacon cannot check the signature. Only the Worker can, a few seconds later.
-	fmt.Fprintf(out, "Signed with %s\n", templates.FormatPublicKey(key.Public().(ed25519.PublicKey)))
+	fmt.Fprintf(out, "Beacon has the approval. Signed with %s\n", templates.FormatPublicKey(key.Public().(ed25519.PublicKey)))
 	fmt.Fprintf(out, "The Worker checks the signature before it deploys. If it is not %s's, the release waits again.\n\n", a.Approver)
+	if r, err = readRelease(path, *project, *id); err != nil {
+		fmt.Fprintln(out, "Beacon did not show the release. Follow it with jaws beacon status.")
+		return true, nil
+	}
 	return true, r.write(out)
 }
 
 var errNoRelease = errors.New("Beacon answered with an operation that is not a release")
 
-// releaseAnswer sends one request about a release and reads the release back.
-func releaseAnswer(method, path string, body []byte, project, id string) (*beaconRelease, error) {
-	status, data, err := beaconRequest(method, path, body)
+// readRelease asks Beacon for one release.
+func readRelease(path, project, id string) (*beaconRelease, error) {
+	status, data, err := beaconRequest(http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
 	}
-	if status != http.StatusOK && (method == http.MethodGet || status != http.StatusAccepted) {
+	if status != http.StatusOK {
 		return nil, beaconFailure(status, data)
 	}
 	r, err := decodeRelease(data, project)

@@ -48,7 +48,8 @@ func approve(t *testing.T, code int, typed string, more ...string) (out, stderr 
 
 func waitingBeacon(t *testing.T, body string) *fakeBeacon {
 	t.Helper()
-	return newBeacon(t, map[string][]answer{"GET " + samplePath: {{200, body}}, "POST " + samplePath + "/approval": {{202, sample(t, "healthy")}}})
+	return newBeacon(t, map[string][]answer{"GET " + samplePath: {{200, body}, {200, sample(t, "healthy")}},
+		"POST " + samplePath + "/approval": {{202, `{"status":"awaiting_verification"}`}}})
 }
 
 func TestApproveShowsAndSigns(t *testing.T) {
@@ -71,7 +72,7 @@ func TestApproveShowsAndSigns(t *testing.T) {
 	if strings.Contains(out, "Nothing runs") || strings.Contains(out, "jaws beacon approve") {
 		t.Error(out)
 	}
-	if len(beacon.requests) != 2 {
+	if len(beacon.requests) != 3 {
 		t.Fatalf("sent %q", beacon.requests)
 	}
 	var envelope templates.Envelope
@@ -88,6 +89,24 @@ func TestApproveShowsAndSigns(t *testing.T) {
 		Attempt: release.Stages[1].Attempt, Approver: "platform-owner", Image: image, Pipeline: release.PipelineDigest, Enrollment: release.Enrollment,
 		ReplacesImage: old, ReplacesRevision: release.Stages[1].ReplacesRevision}); a != want {
 		t.Errorf("signed %+v\nwant   %+v", a, want)
+	}
+}
+
+// An approval that Beacon has must never look like one that it has not.
+func TestAnAcceptedApprovalIsNoFailure(t *testing.T) {
+	for name, then := range map[string]answer{"Beacon goes away": {502, `{"error":"origin_unavailable"}`}, "it answers something else": {200, "{}"}} {
+		newBeacon(t, map[string][]answer{"GET " + samplePath: {{200, sample(t, "waiting")}, then},
+			"POST " + samplePath + "/approval": {{202, `{"status":"awaiting_verification"}`}}})
+		out, stderr := approve(t, 0, "y\n", "--key-file", keyFile(t, pemKey(t, approverKey)))
+		if !strings.Contains(out, "Beacon has the approval.") || !strings.Contains(out, "jaws beacon status") || stderr != "" {
+			t.Errorf("%s: %s%s", name, out, stderr)
+		}
+	}
+	for name, refused := range map[string]answer{"refused": {409, `{"error":"approval_mismatch","field":"attempt"}`}, "unknown": {202, `{"status":"lost"}`}} {
+		newBeacon(t, map[string][]answer{"GET " + samplePath: {{200, sample(t, "waiting")}}, "POST " + samplePath + "/approval": {refused}})
+		if out, stderr := approve(t, 2, "y\n", "--key-file", keyFile(t, pemKey(t, approverKey))); strings.Contains(out, "Beacon has the approval") || !strings.Contains(stderr, "approve failed") {
+			t.Errorf("%s: %s%s", name, out, stderr)
+		}
 	}
 }
 
@@ -113,7 +132,7 @@ func TestAnythingButYesSignsNothing(t *testing.T) {
 	}
 	for _, typed := range []string{"yes\n", "Y\n", "y"} {
 		beacon := waitingBeacon(t, sample(t, "waiting"))
-		if approve(t, 0, typed, "--key-file", keyFile(t, pemKey(t, approverKey))); len(beacon.requests) != 2 {
+		if approve(t, 0, typed, "--key-file", keyFile(t, pemKey(t, approverKey))); len(beacon.requests) != 3 {
 			t.Errorf("%q was not taken as yes", typed)
 		}
 	}

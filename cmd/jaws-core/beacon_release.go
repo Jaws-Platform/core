@@ -68,7 +68,7 @@ func decodeRelease(data []byte, project string) (*beaconRelease, error) {
 	}
 	var r beaconRelease
 	invalid := errors.New("invalid Beacon release response")
-	if json.Unmarshal(data, &r) != nil || r.Project != project || !beaconOperationID.MatchString(r.OperationID) || !beaconDigest.MatchString(r.Digest) ||
+	if json.Unmarshal(data, &r) != nil || r.Project != project || !beaconLabel.MatchString(r.Deployment) || !beaconOperationID.MatchString(r.OperationID) || !beaconDigest.MatchString(r.Digest) ||
 		!slices.Contains(releaseStatuses, r.Status) || !slices.Contains(releaseSteps, r.Step) || r.Reason != "" && !releaseWord.MatchString(r.Reason) ||
 		len(r.Stages) != len(r.Pipeline.Stages) || r.current() == nil {
 		return nil, invalid
@@ -246,6 +246,14 @@ func (r *beaconRelease) runs(p templates.Project) bool {
 		(r.Pipeline.Build == nil) == (p.Build == nil) && (p.Build == nil || *r.Pipeline.Build == *p.Build)
 }
 
+// beaconRefusal is an answer that is not a success.
+type beaconRefusal struct {
+	status int
+	text   string
+}
+
+func (e *beaconRefusal) Error() string { return e.text }
+
 // beaconFailure puts a refusal in words. Codes come from Beacon's docs.
 func beaconFailure(status int, data []byte) error {
 	var failure struct {
@@ -260,7 +268,7 @@ func beaconFailure(status int, data []byte) error {
 		} `json:"problems"`
 	}
 	if json.Unmarshal(data, &failure) != nil || !beaconErrorCode.MatchString(failure.Code) {
-		return fmt.Errorf("Beacon returned HTTP %d", status)
+		return &beaconRefusal{status, fmt.Sprintf("Beacon returned HTTP %d", status)}
 	}
 	text := fmt.Sprintf("Beacon returned HTTP %d (%s)", status, failure.Code)
 	switch {
@@ -274,7 +282,7 @@ func beaconFailure(status int, data []byte) error {
 	case failure.Code == "approval_mismatch" && releaseWord.MatchString(failure.Field):
 		text += fmt.Sprintf(": the approval's %s is not the release's. It changed since; look again", failure.Field)
 	}
-	return errors.New(text)
+	return &beaconRefusal{status, text}
 }
 
 // printable keeps an answer from writing anything but text.

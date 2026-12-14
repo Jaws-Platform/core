@@ -74,7 +74,7 @@ The workflow compares the two files and stops on the first run that does not fit
 
 It also stops when the copy is missing or was written for another contract version. Ask your owner for a new copy then. The copy holds every pipeline that the project's service deployments use, and each deployment is checked against its own. The copy grants nothing, and an old one can pass a value that the owner no longer allows. `jaws core validate` with the owner's files is the check that counts.
 
-With `publish: true` the workflow submits the image with this pipeline and follows the release. The job summary shows each stage. The job passes when the release completes or waits for an approval, and fails when the release fails, is held or is cancelled. A release that still runs after 45 minutes goes on without the job: follow it with `jaws beacon status`. To release again after a failure, start a new run. A job that is run again finds the same release.
+With `publish: true` the workflow submits the image with this pipeline and follows the release. The job summary shows each stage. The job passes when the release completes or waits for an approval, and fails when the release fails, is held or is cancelled. A release that still runs after 45 minutes goes on without the job: follow it with `jaws beacon status`. The job also fails when Beacon gives no answer for 10 minutes, and the summary then shows what was known last. To release again after a failure, start a new run. A job that is run again finds the same release.
 
 ## Call the workflow
 
