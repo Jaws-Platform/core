@@ -160,9 +160,29 @@ func managedPlan(platform *config.Platform, r gpuReview, dir string, frozen []by
 	}{v, gpu.Hash(v), c.Occupied, p.Slots, true, "indefinite"})
 }
 
+const gpuUsage = `Usage: jaws beacon gpu <action> --project NAME [options]
+
+  approve  --request-id KEY --plan FILE --plan-sha256 HASH --evidence GRANT
+  submit   --request-id KEY --plan FILE --plan-sha256 HASH
+  lookup   --request-id KEY
+  status   --operation-id ID
+  events   --operation-id ID [--after VERSION]
+  cancel   --operation-id ID
+  resume   --operation-id ID --evidence REVIEW
+  fetch    --operation-id ID --output NEW_DIRECTORY
+
+Use the SHA256 returned by jaws core job plan. Each qualification and training
+campaign needs a separate signed approval and spend grant. The submit receipt
+contains the operation ID. Use lookup with the same request ID after a lost reply.
+Only the loopback fixture is supported. Set JAWS_BEACON_URL and JAWS_BEACON_TOKEN.`
+
 func runGPU(args []string, out, stderr io.Writer) error {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
+		fmt.Fprintln(out, gpuUsage)
+		return nil
+	}
 	if len(args) == 0 {
-		return errors.New("expected a GPU action")
+		return errors.New(gpuUsage)
 	}
 	action := args[0]
 	flags := flag.NewFlagSet("beacon gpu "+action, flag.ContinueOnError)

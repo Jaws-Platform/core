@@ -8,7 +8,7 @@
 
 JAWS Core validates platform and project HCL declarations against the pinned JAWS contract. It previews and applies governed requests for private buckets and publishes site changes to a local directory or a bound S3 origin with CloudFront. For container services, it resolves the enrolled route, prepares the Tooling installation and checks dedicated workload hosts.
 
-[Preview GPU jobs offline](docs/gpu-preview.md) with Contract 0.20.0. This reports policy and limits without authorizing compute.
+[Preview GPU jobs offline](docs/gpu-preview.md) to see policy and limits without authorizing compute. The [managed GPU client](docs/managed-gpu.md) adds planning, approval, submission and verified model retrieval for an isolated loopback Beacon installation. Core uses the Contract v0.21.0 Go module. Existing GPU declarations keep `contract_version = "0.20.0"`.
 
 ## Find declarations
 

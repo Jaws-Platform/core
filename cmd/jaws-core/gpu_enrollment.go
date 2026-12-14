@@ -23,7 +23,11 @@ func gpuEnrollment(args []string, out, stderr io.Writer) error {
 	opts := map[string]string{}
 	required := []string{"platform", "project", "repository", "job", "bindings"}
 	for _, k := range append(required, "installed") {
-		fs.Func(k, "required once", func(s string) error {
+		help := "required once"
+		if k == "installed" {
+			help = "optional file containing the signed installation inventory"
+		}
+		fs.Func(k, help, func(s string) error {
 			if opts[k] != "" || strings.TrimSpace(s) == "" {
 				return fmt.Errorf("expected one --%s", k)
 			}
@@ -32,6 +36,9 @@ func gpuEnrollment(args []string, out, stderr io.Writer) error {
 		})
 	}
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	if fs.NArg() != 0 || slices.ContainsFunc(required, func(k string) bool { return opts[k] == "" }) {

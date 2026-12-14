@@ -29,12 +29,26 @@ type gpuReview struct {
 	ConfigSHA256  string `json:"config_sha256,omitempty"`
 }
 
+const jobUsage = `Usage: jaws core job <command> [options]
+
+  preview     Review local inputs and limits. The report cannot be submitted.
+  plan        Check the signed enrollment and write a new plan with --plan FILE.
+  enrollment  Compile an unsigned policy from owner declarations and --bindings FILE.
+
+Use --platform PATH and --job NAME. For preview and plan, supply --image-digest sha256:HEX.
+Managed plans require a loopback Beacon endpoint and a protected JAWS_GPU_ROOT.
+Run jaws core job <command> --help for flags or jaws beacon gpu --help for submission.`
+
 func runJob(args []string, out, stderr io.Writer) error {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
+		fmt.Fprintln(out, jobUsage)
+		return nil
+	}
 	if len(args) > 0 && args[0] == "enrollment" {
 		return gpuEnrollment(args[1:], out, stderr)
 	}
 	if len(args) == 0 || args[0] != "preview" && args[0] != "plan" {
-		return errors.New("usage: jaws core job <preview|plan|enrollment> --platform PATH --project PATH --job NAME --image-digest sha256:... [options]")
+		return errors.New(jobUsage)
 	}
 	flags := flag.NewFlagSet("job "+args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)
