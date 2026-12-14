@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.0](https://github.com/Jaws-Platform/core/compare/v0.36.0...v0.37.0) (2026-12-14)
+
+
+### Features
+
+* **contract:** read service pipelines as templates and check that projects fit ([#101](https://github.com/Jaws-Platform/core/issues/101)) ([9d66f60](https://github.com/Jaws-Platform/core/commit/9d66f607c1696ae4c41c44b51214324b63ab0e30))
+
 ## [0.36.0](https://github.com/Jaws-Platform/core/compare/v0.35.0...v0.36.0) (2026-12-14)
 
 
