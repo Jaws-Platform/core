@@ -1,0 +1,77 @@
+{
+    "project": "weather",
+    "operation_id": "10000000-0000-4000-8000-000000000001",
+    "request_id": "ci-1",
+    "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "status": "held",
+    "deployment": "release",
+    "reason": "target_down",
+    "stage": "dev",
+    "step": "restore",
+    "created_at": "2026-12-14 09:00:00+00",
+    "pipeline": {
+        "schema": "jaws.pipeline/1",
+        "project": "weather",
+        "deployment": "release",
+        "pipeline": "p",
+        "template": "sha256:4c5e68e72dfdd7ac3f5e60e2ee3a3670a4d8412e93e53c27448df7df4d055b4c",
+        "stage": [
+            {
+                "name": "dev",
+                "check": "image"
+            },
+            {
+                "name": "prod",
+                "approval": "platform-owner",
+                "healthy_for": "5m"
+            }
+        ]
+    },
+    "pipeline_digest": "sha256:09ef538fad7fd512fbf04cdf2135cde098e56cf06eb6a94d65026e23737e4269",
+    "enrollment": "sha256:c205697d93fdcc806a3e97e700ce2a09dcb60286b22548e413c6e32648dee15a",
+    "stages": [
+        {
+            "name": "dev",
+            "state": "active",
+            "attempt": "30000000-0000-4000-8000-000000000001",
+            "replaces_image": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "replaces_revision": "rev-1",
+            "was_stopped": false,
+            "revision": "rev-2",
+            "restores": 1,
+            "healthy_seconds": null,
+            "required_seconds": null,
+            "host": {
+                "state": "stopped",
+                "revision": "rev-3",
+                "attempt": "30000000-0000-4000-8000-000000000001-restore-1",
+                "image": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "running_seconds": null,
+                "outcome": "failed"
+            }
+        },
+        {
+            "name": "prod",
+            "state": "pending",
+            "attempt": null,
+            "replaces_image": null,
+            "replaces_revision": null,
+            "was_stopped": false,
+            "revision": null,
+            "restores": 0,
+            "healthy_seconds": null,
+            "required_seconds": 300,
+            "host": null
+        }
+    ],
+    "actions": [
+        "cancel",
+        "retry"
+    ],
+    "publication": {
+        "source_repository": "222222222222.dkr.ecr.us-east-1.amazonaws.com/weather",
+        "deployment": "release",
+        "policy_revision": "r1",
+        "evidence_digest": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    }
+}

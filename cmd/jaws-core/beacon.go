@@ -22,9 +22,10 @@ const beaconUsage = `Usage: jaws beacon <command> [options]
 
   gpu <approve|submit|lookup|status|events|cancel|resume|fetch> --project NAME [options]
   submit --project NAME --request-id ID --digest sha256:HEX
-         [--source-repository URI --deployment NAME --policy-revision REVISION [--evidence-digest sha256:HEX]]
-  status --project NAME --operation-id ID
-  cancel --project NAME --operation-id ID
+         [--source-repository URI --deployment NAME --policy-revision REVISION [--evidence-digest sha256:HEX] [--pipeline FILE]]
+  status --project NAME --operation-id ID [--json]
+  cancel --project NAME --operation-id ID [--json]
+  retry  --project NAME --operation-id ID [--json]
   status --service-arn ARN
   upgrade preview --service-arn ARN --plan NEW_FILE [--release TAG]
   upgrade apply --plan FILE --plan-sha256 DIGEST
@@ -52,7 +53,7 @@ func runBeacon(args []string, out, stderr io.Writer, describe func(context.Conte
 		err = runGPU(args[1:], out, stderr)
 	case "upgrade":
 		err = beaconUpgrade(context.Background(), args[1:], out, stderr, openBeaconUpgrade())
-	case "submit", "cancel":
+	case "submit", "cancel", "retry":
 		err = beaconOperationCommand(args[0], args[1:], out, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown beacon command %q\n%s\n", args[0], beaconUsage)
@@ -71,6 +72,7 @@ func beaconStatus(args []string, out, stderr io.Writer, describe func(context.Co
 	service := f.String("service-arn", "", "long ECS service ARN of the deployed Beacon")
 	project := f.String("project", "", "enrolled project of the operation")
 	operationID := f.String("operation-id", "", "Beacon operation ID or legacy release ID")
+	asJSON := f.Bool("json", false, "print Beacon's answer about a release as JSON")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -89,7 +91,7 @@ func beaconStatus(args []string, out, stderr io.Writer, describe func(context.Co
 		if f.NArg() != 0 {
 			return errors.New("beacon status takes no positional arguments")
 		}
-		return runBeaconOperation("status", beaconOperationInput{project: *project, operationID: *operationID}, out)
+		return runBeaconOperation("status", beaconOperationInput{project: *project, operationID: *operationID, json: *asJSON}, out)
 	}
 	if f.NArg() != 0 || !beaconServiceARN.MatchString(*service) {
 		return errors.New(beaconECSStatusUsage + " (requires a long ECS service ARN with cluster and service names)")

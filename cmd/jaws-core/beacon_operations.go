@@ -19,6 +19,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+
+	templates "github.com/Jaws-Platform/contract/pipeline"
 )
 
 var (
@@ -37,6 +39,9 @@ type beaconOperationInput struct {
 	project, operationID string
 	requestID, digest    string
 	publication          beaconPublication
+	pipelineFile         string
+	pipeline             *templates.Project
+	json                 bool // print the body of a release too
 }
 
 type beaconPublication struct {
@@ -57,6 +62,9 @@ func beaconOperationCommand(command string, args []string, out, stderr io.Writer
 	f.SetOutput(stderr)
 	var input beaconOperationInput
 	f.StringVar(&input.project, "project", "", "enrolled project of the operation")
+	if command != "submit" {
+		f.BoolVar(&input.json, "json", false, "print Beacon's answer as JSON")
+	}
 	if command == "submit" {
 		f.StringVar(&input.requestID, "request-id", "", "stable request ID to reuse when retrying")
 		f.StringVar(&input.digest, "digest", "", "immutable image digest as sha256:HEX")
@@ -64,6 +72,7 @@ func beaconOperationCommand(command string, args []string, out, stderr io.Writer
 		f.StringVar(&input.publication.Deployment, "deployment", "", "enrolled container deployment")
 		f.StringVar(&input.publication.PolicyRevision, "policy-revision", "", "approved CI enrollment revision")
 		f.StringVar(&input.publication.EvidenceDigest, "evidence-digest", "", "SHA-256 of optional build evidence")
+		f.StringVar(&input.pipelineFile, "pipeline", "", "JSON file with the pipeline that jaws core inputs printed")
 	} else {
 		f.StringVar(&input.operationID, "operation-id", "", "ID returned by jaws beacon submit")
 	}
@@ -119,6 +128,21 @@ func runBeaconOperation(command string, input beaconOperationInput, out io.Write
 		if !beaconLabel.MatchString(input.requestID) || !beaconDigest.MatchString(input.digest) {
 			return errors.New("submit requires --request-id and --digest with 64 lowercase SHA-256 hex digits")
 		}
+		var pipeline json.RawMessage
+		if input.pipelineFile != "" {
+			if input.publication == (beaconPublication{}) {
+				return errors.New("--pipeline needs --source-repository, --deployment and --policy-revision")
+			}
+			raw, err := os.ReadFile(input.pipelineFile)
+			if err != nil {
+				return err
+			}
+			written, err := templates.DecodeProject(raw)
+			if err != nil {
+				return fmt.Errorf("%s: %w", input.pipelineFile, err)
+			}
+			input.pipeline, pipeline = &written, raw
+		}
 		var publication *beaconPublication
 		if input.publication != (beaconPublication{}) {
 			if !input.publication.valid() {
@@ -130,7 +154,8 @@ func runBeaconOperation(command string, input beaconOperationInput, out io.Write
 			RequestID   string             `json:"request_id"`
 			Digest      string             `json:"digest"`
 			Publication *beaconPublication `json:"publication,omitempty"`
-		}{RequestID: input.requestID, Digest: input.digest, Publication: publication})
+			Pipeline    json.RawMessage    `json:"pipeline,omitempty"`
+		}{RequestID: input.requestID, Digest: input.digest, Publication: publication, Pipeline: pipeline})
 		if err != nil {
 			return err
 		}
@@ -143,19 +168,27 @@ func runBeaconOperation(command string, input beaconOperationInput, out io.Write
 			return errors.New("--operation-id must be the ID returned by jaws beacon submit")
 		}
 		path += "/" + input.operationID
-		if command == "cancel" {
-			path += "/cancel"
+		if command == "cancel" || command == "retry" {
+			path += "/" + command
 			method, body = http.MethodPost, []byte("{}")
 		}
 	}
-
-	origin, region, err := beaconOrigin()
+	code, data, err := beaconRequest(method, path, body)
 	if err != nil {
 		return err
 	}
+	return writeBeaconOperation(out, command, input, code, data)
+}
+
+// beaconRequest signs and sends one request, and returns Beacon's answer.
+func beaconRequest(method, path string, body []byte) (int, []byte, error) {
+	origin, region, err := beaconOrigin()
+	if err != nil {
+		return 0, nil, err
+	}
 	req, err := http.NewRequest(method, origin+path, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
@@ -164,22 +197,22 @@ func runBeaconOperation(command string, input beaconOperationInput, out io.Write
 	if region == "" {
 		token := os.Getenv("JAWS_BEACON_TOKEN")
 		if !beaconBearerToken.MatchString(token) {
-			return errors.New("JAWS_BEACON_TOKEN must contain a valid local bearer token")
+			return 0, nil, errors.New("JAWS_BEACON_TOKEN must contain a valid local bearer token")
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	} else {
 		ctx := req.Context()
 		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region))
 		if err != nil {
-			return err
+			return 0, nil, err
 		}
 		credentials, err := cfg.Credentials.Retrieve(ctx)
 		if err != nil {
-			return err
+			return 0, nil, err
 		}
 		hash := sha256.Sum256(body)
 		if err := v4.NewSigner().SignHTTP(ctx, credentials, req, hex.EncodeToString(hash[:]), "execute-api", region, time.Now()); err != nil {
-			return err
+			return 0, nil, err
 		}
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -194,31 +227,35 @@ func runBeaconOperation(command string, input beaconOperationInput, out io.Write
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("contact Beacon: %w", err)
+		return 0, nil, fmt.Errorf("contact Beacon: %w", err)
 	}
 	defer resp.Body.Close()
 	const maxResponse = 64 << 10
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
-		return fmt.Errorf("read Beacon response: %w", err)
+		return 0, nil, fmt.Errorf("read Beacon response: %w", err)
 	}
 	if len(data) > maxResponse {
-		return errors.New("Beacon response exceeded 64 KiB")
+		return 0, nil, errors.New("Beacon response exceeded 64 KiB")
 	}
-	return writeBeaconOperation(out, command, input, resp.StatusCode, data)
+	return resp.StatusCode, data, nil
 }
 
 func writeBeaconOperation(out io.Writer, command string, input beaconOperationInput, code int, data []byte) error {
 	success := code == http.StatusOK || (command == "submit" && code == http.StatusCreated) ||
 		(command == "cancel" && code == http.StatusAccepted)
 	if !success {
-		var failure struct {
-			Code string `json:"error"`
-		}
-		if json.Unmarshal(data, &failure) == nil && beaconErrorCode.MatchString(failure.Code) {
-			return fmt.Errorf("Beacon returned HTTP %d (%s)", code, failure.Code)
-		}
-		return fmt.Errorf("Beacon returned HTTP %d", code)
+		return beaconFailure(code, data)
+	}
+	release, err := decodeRelease(data, input.project)
+	if err != nil {
+		return err
+	}
+	if release != nil {
+		return writeBeaconRelease(out, command, input, release, data)
+	}
+	if command == "retry" || input.pipeline != nil {
+		return errors.New("Beacon answered with an operation that is not a release")
 	}
 	var operation struct {
 		Project     string             `json:"project"`
@@ -246,7 +283,28 @@ func writeBeaconOperation(out io.Writer, command string, input beaconOperationIn
 		code == http.StatusAccepted && operation.Status != "cancelling") {
 		return errors.New("Beacon returned an unexpected cancellation state")
 	}
+	return writeJSON(out, data)
+}
+
+func writeJSON(out io.Writer, data []byte) error {
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(json.RawMessage(data))
+}
+
+// writeBeaconRelease prints a release for a person, and for a program after a
+// submission.
+func writeBeaconRelease(out io.Writer, command string, input beaconOperationInput, r *beaconRelease, data []byte) error {
+	switch {
+	case command != "submit" && input.operationID != r.OperationID,
+		command == "submit" && (input.requestID != r.RequestID || input.digest != r.Digest):
+		return errors.New("Beacon returned a different release")
+	case command == "submit" && (r.Publication == nil || *r.Publication != input.publication):
+		return errors.New("Beacon acknowledged different image publication evidence")
+	case command == "submit" && (input.pipeline == nil || !r.runs(*input.pipeline)):
+		return errors.New("Beacon acknowledged a different pipeline")
+	case command == "submit" || input.json:
+		return writeJSON(out, data)
+	}
+	return r.write(out)
 }
