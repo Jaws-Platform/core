@@ -1,10 +1,27 @@
-# Managed GPU client for offline integration
+# Managed GPU client
 
 Use the JAWS CLI from a project checkout or CI. A project supplies HCL, a trainer and a committed experiment file. Core uses the [Contract v0.22.0 Go module](https://github.com/Jaws-Platform/contract/releases/tag/v0.22.0) internally. The [Rook example](https://github.com/Jaws-Platform/contract/tree/v0.21.0/examples/gpu) keeps `contract_version = "0.20.0"`. No Go code or HCL migration is required for project authors.
 
-**This client supports only the offline integration environment.** A standalone Core installation can [preview a job](gpu-preview.md). Its preview report cannot be submitted. The following commands need a separately provisioned loopback Beacon listener with a signed enrollment, an approval issuer and a project Worker. Core supplies no signing keys or hosted GPU transport.
+A standalone Core installation can [preview a job](gpu-preview.md). A preview report never authorizes submission. Managed commands require a dedicated Beacon endpoint, signed enrollment, independent approval issuer and project Worker. Core supplies no signing keys.
 
-Set `OWNER` and `PROJECT` to the trusted owner and project checkouts, `REPOSITORY` to the enrolled repository URL and `IMAGE` to the reviewed trainer digest in `sha256:` form. The operator provides the `http://127.0.0.1:PORT` origin in `JAWS_BEACON_URL`, a scoped local identity in `JAWS_BEACON_TOKEN` and a protected file containing the raw Ed25519 public key in `JAWS_GPU_ROOT`. Use a private directory for plans, receipts and grants. Keep them out of source control and public CI logs.
+## Connect to a private installation
+
+Use an operator-provided HTTPS origin with a matching server identity. Set these variables to protected files belonging to the current caller. The client uses TLS 1.3 and ignores proxy settings and redirects. Paths, trailing slashes, user information, queries and fragments in the origin are rejected.
+
+```sh
+unset JAWS_BEACON_TOKEN
+export JAWS_BEACON_URL=https://gpu.example.invalid:8443
+export JAWS_GPU_CA=/run/jaws/server-ca.pem
+export JAWS_GPU_CERT=/run/jaws/client.pem
+export JAWS_GPU_KEY=/run/jaws/client-key.pem
+export JAWS_GPU_ROOT=/run/jaws/installation.pub
+```
+
+The CA, client chain and matching private key use PEM. The installation root file contains 32 raw Ed25519 public key bytes. Beacon maps the client certificate to one project and actor. Use separately provisioned identities for CI and human approval. Keep credentials out of repositories and logs. An installation must verify the repository and protected ref before issuing a CI identity.
+
+For the offline fixture only, leave all three TLS file variables unset, use `http://127.0.0.1:PORT` and supply its scoped `JAWS_BEACON_TOKEN`. A failed private connection never falls back to this mode. Both modes require the protected installation root for plan verification.
+
+Set `OWNER` and `PROJECT` to the trusted owner and project checkouts, `REPOSITORY` to the enrolled repository URL and `IMAGE` to the reviewed trainer digest in `sha256:` form. Use a private directory for plans, receipts and grants. Keep them out of source control and public CI logs.
 
 Run `jaws core job --help` or `jaws beacon gpu --help` to inspect the available commands.
 
