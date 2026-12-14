@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.39.0](https://github.com/Jaws-Platform/core/compare/v0.38.0...v0.39.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** enroll, submit and approve service releases ([#105](https://github.com/Jaws-Platform/core/issues/105))
+
+### Features
+
+* **cli:** enroll, submit and approve service releases ([#105](https://github.com/Jaws-Platform/core/issues/105)) ([92397c3](https://github.com/Jaws-Platform/core/commit/92397c3a9920ea7f647bb4f8110d718e53ac4b27))
+
 ## [0.38.0](https://github.com/Jaws-Platform/core/compare/v0.37.0...v0.38.0) (2026-12-14)
 
 
