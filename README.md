@@ -6,7 +6,7 @@
 [![CI](https://github.com/Jaws-Platform/core/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/Jaws-Platform/core/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Jaws-Platform/core/blob/main/LICENSE)
 
-JAWS Core validates platform and project HCL declarations against the pinned JAWS contract. It previews and applies governed requests for private buckets and publishes site changes to a local directory or a bound S3 origin with CloudFront. For container services, it resolves the enrolled route, prepares the Tooling installation and checks dedicated workload hosts.
+JAWS Core validates platform and project HCL declarations against the pinned JAWS contract. It reads Contract 0.11.0 through 0.20.0, and 0.22.0. It previews and applies governed requests for private buckets and publishes site changes to a local directory or a bound S3 origin with CloudFront. For container services, it resolves the enrolled route, prepares the Tooling installation and checks dedicated workload hosts.
 
 [Preview GPU jobs offline](docs/gpu-preview.md) to see policy and limits without authorizing compute. The [managed GPU client](docs/managed-gpu.md) adds planning, approval, submission and verified model retrieval for an isolated loopback Beacon installation. Core uses the Contract v0.21.0 Go module. Existing GPU declarations keep `contract_version = "0.20.0"`.
 
@@ -334,6 +334,20 @@ Core enforces one stage label per physical workload account across all enrollmen
 ## Prepare a governed container service
 
 `jaws-core service prepare-tooling` builds a private OpenTofu bundle from the owner's actual release enrollments. A second command, `jaws-core service verify-hosts`, checks dedicated EC2 targets against the registered workload accounts and Systems Manager. Preparation runs offline. Verification requires operator AWS access. Release submission, progression and recovery remain pending work for customer-installed Beacon and the project worker. [Operator commands and fictional fixtures](examples/release-tooling/README.md)
+
+## Check a service pipeline against its template
+
+From Contract 0.22.0 the owner writes a service pipeline as a [template with limits](https://github.com/Jaws-Platform/contract/blob/v0.22.0/docs/platform.md#define-a-service-pipeline), and each project writes out the pipeline it runs. `validate` checks that the two fit and prints the result:
+
+```text
+catalog-api: deployment release -> service-release (service catalog-api, route dev -> prod), ...
+  release runs service-release:
+    build: dockerfile "Dockerfile" (any path), check image
+    dev: deploy, check image
+    prod: approval platform-owner, deploy, healthy for 5m (5m to 30m)
+```
+
+`jaws core template --platform "$OWNER" --project catalog-api --deployment release` prints the copy of the template that the project keeps as `.jaws/pipeline.hcl`, so that its [CI can check a change early](docs/container-release.md#write-out-the-pipeline-from-contract-0220). No released Beacon runs these stages yet. Until one does, the template records what you enrolled and enforces nothing while a release runs.
 
 ## Compare operation bindings before removing `uses`
 

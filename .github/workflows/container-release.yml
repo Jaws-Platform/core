@@ -98,9 +98,15 @@ jobs:
         env:
           PROJECT: ${{ inputs.project }}
           DEPLOYMENT: ${{ inputs.deployment }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
           inputs="$(jaws core inputs --project "$PROJECT" --deployment "$DEPLOYMENT")"
+          # Submitting without the pipeline would drop the approval it declares.
+          if [[ "$PUBLISH" == true ]] && jq -e 'has("pipeline")' <<<"$inputs" >/dev/null; then
+            echo "::error::This Core release checks a 0.22.0 pipeline but cannot submit one. Keep publishing from 0.20.0 until a release that can."
+            exit 1
+          fi
           printf 'dockerfile=%s\n' "$(jq -er .dockerfile <<<"$inputs")" >> "$GITHUB_OUTPUT"
           printf 'project=%s\n' "$(jq -er .project <<<"$inputs")" >> "$GITHUB_OUTPUT"
       - name: Install image tooling

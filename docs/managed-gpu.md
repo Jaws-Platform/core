@@ -1,6 +1,6 @@
 # Managed GPU client for offline integration
 
-Use the JAWS CLI from a project checkout or CI. A project supplies HCL, a trainer and a committed experiment file. Core uses the [Contract v0.21.0 Go module](https://github.com/Jaws-Platform/contract/releases/tag/v0.21.0) internally. The [Rook example](https://github.com/Jaws-Platform/contract/tree/v0.21.0/examples/gpu) keeps `contract_version = "0.20.0"`. No Go code or HCL migration is required for project authors.
+Use the JAWS CLI from a project checkout or CI. A project supplies HCL, a trainer and a committed experiment file. Core uses the [Contract v0.22.0 Go module](https://github.com/Jaws-Platform/contract/releases/tag/v0.22.0) internally. The [Rook example](https://github.com/Jaws-Platform/contract/tree/v0.21.0/examples/gpu) keeps `contract_version = "0.20.0"`. No Go code or HCL migration is required for project authors.
 
 **This client supports only the offline integration environment.** A standalone Core installation can [preview a job](gpu-preview.md). Its preview report cannot be submitted. The following commands need a separately provisioned loopback Beacon listener with a signed enrollment, an approval issuer and a project Worker. Core supplies no signing keys or hosted GPU transport.
 
