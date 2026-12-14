@@ -4,7 +4,7 @@ The JAWS publishing action copies an existing OCI archive into the first-stage E
 
 Use the version of Core that includes the CI admission flags. The runner needs Python 3.10+, AWS CLI v2, Skopeo with OCI archive support, and the V2 `jaws` executable on PATH for submission. Set `JAWS_BIN` to use an explicitly pinned Core binary installed outside PATH. Use a runner that can reach ECR and the configured private Beacon endpoint. The calling job grants `id-token: write` and runs on the enrolled protected ref or environment. The helper uses the platform's temporary AWS role credentials.
 
-**Do not use this action for a service declared on Contract 0.22.0.** The action does not read the project file, and this release cannot submit the pipeline it declares, so Beacon would never see its approval or healthy period. Keep that service on 0.20.0 until a Core release can submit a pipeline. [Service pipelines](container-release.md#write-out-the-pipeline-from-contract-0220)
+**A service declared on Contract 0.22.0 also passes its `pipeline`,** the JSON that `jaws core inputs` prints under that name. The action does not read the project file. With a pipeline it submits both, follows the release, writes its stages to the job summary and fails when the release does. It stops following after 45 minutes, which is no failure. [Service pipelines](container-release.md#write-out-the-pipeline-from-contract-0220)
 
 ## Enroll the publisher
 

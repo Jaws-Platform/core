@@ -347,7 +347,7 @@ catalog-api: deployment release -> service-release (service catalog-api, route d
     prod: approval platform-owner, deploy, healthy for 5m (5m to 30m)
 ```
 
-`jaws core template --platform "$OWNER" --project catalog-api` prints the copy of the template that the project keeps as `.jaws/pipeline.hcl`, so that its [CI can check a change early](docs/container-release.md#write-out-the-pipeline-from-contract-0220). No released Beacon runs these stages yet. Until one does, the template records what you enrolled and enforces nothing while a release runs.
+`jaws core template --platform "$OWNER" --project catalog-api` prints the copy of the template that the project keeps as `.jaws/pipeline.hcl`, so that its [CI can check a change early](docs/container-release.md#write-out-the-pipeline-from-contract-0220). [Enroll the deployment](docs/releases.md) to have Beacon take its releases through these stages. Until then the template enforces nothing while a release runs.
 
 ## Compare operation bindings before removing `uses`
 
