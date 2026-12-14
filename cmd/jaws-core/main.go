@@ -299,7 +299,7 @@ func showPreview(out io.Writer, preview site.Preview, label string, b config.Sit
 }
 
 func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
-	usage := "usage: jaws-core {validate|template|inputs|check|job|preview|publish|mirror|bucket|hosting|image|service|workforce|contacts} [options]"
+	usage := "usage: jaws-core {validate|template|enrollment|inputs|check|job|preview|publish|mirror|bucket|hosting|image|service|workforce|contacts} [options]"
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -320,6 +320,8 @@ func run(args []string, out, stderr io.Writer, openTarget targetOpener) int {
 		err = validate(args[1:], out, stderr)
 	case "template":
 		err = runTemplate(args[1:], out)
+	case "enrollment":
+		err = runEnrollment(args[1:], out)
 	case "inputs":
 		err = runInputs(args[1:], out)
 	case "check":

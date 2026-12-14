@@ -54,7 +54,7 @@ func copiedProject(t *testing.T, dir string) (project, template string) {
 	shared := filepath.Join(newFixture(t).root, "shared")
 	project, template = filepath.Join(dir, "project.hcl"), filepath.Join(dir, "pipeline.hcl")
 	write(t, project, read(t, filepath.Join(shared, "requests", "catalog-api.hcl")))
-	write(t, template, checkCLI(t, 0, []string{"template", "--platform", filepath.Join(shared, "platform.hcl"), "--project", "catalog-api", "--deployment", "release"}))
+	write(t, template, checkCLI(t, 0, []string{"template", "--platform", filepath.Join(shared, "platform.hcl"), "--project", "catalog-api"}))
 	return project, template
 }
 
@@ -78,11 +78,11 @@ func TestInputsChecksTheCopy(t *testing.T) {
 		not                  string
 	}{
 		{"value outside the range", "project", `"5m" `, `"2m" `, []string{`project.hcl:18: deployment.release.stage.prod.healthy_for: "2m" is below the template's range, 5m to 30m`}, ""},
-		{"another pipeline", "project", `pipeline = "service-release"`, `pipeline = "other"`, []string{`project.hcl:5: deployment.release.pipeline: "other" is not the pipeline in `, `pipeline.hcl, "service-release"; a copy holds one pipeline`}, "bound to this deployment"},
+		{"another pipeline", "project", `pipeline = "service-release"`, `pipeline = "other"`, []string{`project.hcl:5: deployment.release.pipeline: "other" is not in `, `pipeline.hcl, which has "service-release"; ask your platform owner for a new copy`}, "bound to this deployment"},
 		{"old copy", "pipeline", "0.22.0", "0.20.0", []string{"pipeline.hcl:2: contract_version: the project uses 0.22.0; " + ask + "a new copy"}, ""},
 		{"another block", "pipeline", "\npipeline ", "\naccount \"a\" {}\npipeline ", []string{"pipeline.hcl:4: account: "}, ""},
 		{"another field", "pipeline", "\npipeline ", "\ntooling_account = \"a\"\npipeline ", []string{"pipeline.hcl:4: tooling_account: unexpected field"}, ""},
-		{"second pipeline", "pipeline", "\npipeline ", "\npipeline \"b\" {}\npipeline ", []string{"pipeline.hcl", "expected one pipeline block"}, ""},
+		{"unusable second pipeline", "pipeline", "\npipeline ", "\npipeline \"b\" {}\npipeline ", []string{"pipeline.hcl:4: pipeline.b.workload: ", ask + "a new copy"}, ""},
 		{"old inputs", "pipeline", `workload = "container-service"`, "workload = \"container-service\"\n  project_inputs = []", []string{"pipeline.hcl:6: pipeline.service-release.project_inputs: unexpected field"}, ""},
 		{"another workload", "pipeline", `"container-service"`, `"site-publish"`, []string{"pipeline.hcl:5: pipeline.service-release.workload: "}, ""},
 		{"unusable template", "pipeline", `min = "5m"`, `min = "45m"`, []string{`pipeline.service-release.stage.prod.healthy_for: min "45m" is above max "30m"`}, "project.hcl"},
@@ -106,6 +106,46 @@ func TestInputsChecksTheCopy(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInputsChecksEachDeploymentAgainstItsOwnPipeline(t *testing.T) {
+	dir := t.TempDir()
+	project, template := copiedProject(t, dir)
+	write(t, template, read(t, template)+`
+pipeline "quick" {
+  workload = "container-service"
+
+  build {
+    dockerfile = "quick/Dockerfile"
+    check      = "image"
+  }
+
+  stage "dev" {
+    healthy_for = { min = "1m", max = "2m" }
+  }
+}
+`)
+	write(t, project, read(t, project)+`
+deployment "preview" {
+  pipeline = "quick"
+
+  build {
+    dockerfile = "quick/Dockerfile"
+    check      = "image"
+  }
+
+  stage "dev" {
+    healthy_for = "2m"
+  }
+}
+`)
+	checkCLI(t, 0, []string{"inputs", "--project", project, "--deployment", "release"}, `"dockerfile":"Dockerfile"`, `"healthy_for":"5m"`)
+	checkCLI(t, 0, []string{"inputs", "--project", project, "--deployment", "preview"}, `"dockerfile":"quick/Dockerfile"`, `"healthy_for":"2m"`)
+	replace(t, project, `"2m"`, `"5m"`) // allowed in the other pipeline
+	checkCLI(t, 2, []string{"inputs", "--project", project, "--deployment", "preview"}, `deployment.preview.stage.dev.healthy_for: "5m" is above the template's range, 1m to 2m`)
+	checkCLI(t, 0, []string{"inputs", "--project", project, "--deployment", "release"})
+	replace(t, project, `pipeline = "quick"`, `pipeline = "slow"`)
+	checkCLI(t, 2, []string{"inputs", "--project", project, "--deployment", "preview"}, `"slow" is not in `, `which has "quick", "service-release"; ask your platform owner`)
 }
 
 func TestInputsNeedsARealCopy(t *testing.T) {

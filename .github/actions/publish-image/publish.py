@@ -141,12 +141,26 @@ def submit(target, expected, args):
                "--policy-revision", target["policy_revision"], "--deployment", target["deployment"]]
     if args.evidence_digest:
         command.extend(["--evidence-digest", args.evidence_digest])
-    # Core owns API signing and response validation. Its endpoint comes from the enrolled binding.
-    proc = subprocess.run(command, env={**os.environ, "JAWS_BEACON_URL": target["beacon_url"]},
-                          stdout=subprocess.PIPE, timeout=30)
+    with tempfile.TemporaryDirectory(prefix="jaws-pipeline-") as work:
+        if args.pipeline:
+            written = Path(work) / "pipeline.json"
+            written.write_text(args.pipeline, encoding="utf-8")
+            command.extend(["--pipeline", str(written)])
+        # Core owns API signing and response validation. Its endpoint comes from the enrolled binding.
+        proc = subprocess.run(command, env={**os.environ, "JAWS_BEACON_URL": target["beacon_url"]},
+                              stdout=subprocess.PIPE, timeout=30)
     if proc.returncode:
         raise PublishError("Beacon admission failed. Retry with the same request ID and digest.")
     return json.loads(proc.stdout)["operation_id"]
+
+
+def follow(target, release):
+    """Follow a release until it ends or needs a person. Returns Core's verdict: 0 unless it went wrong."""
+    command = [os.environ.get("JAWS_BIN", "jaws"), "beacon", "status", "--project", target["project"],
+               "--operation-id", release, "--wait"]
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        command.extend(["--summary", summary])
+    return subprocess.run(command, env={**os.environ, "JAWS_BEACON_URL": target["beacon_url"]}).returncode
 
 
 def output(values):
@@ -160,7 +174,7 @@ def output(values):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("binding", "publish", "submit", "publish-submit"))
+    parser.add_argument("mode", choices=("binding", "publish", "submit", "publish-submit", "follow"))
     parser.add_argument("--binding", type=Path, help="Reviewed binding JSON. Defaults to JAWS_CI_BINDING.")
     parser.add_argument("--project", help="Declared project the binding must name.")
     parser.add_argument("--deployment", help="Declared deployment the binding must name.")
@@ -169,6 +183,8 @@ def main():
     parser.add_argument("--digest")
     parser.add_argument("--request-id")
     parser.add_argument("--evidence-digest")
+    parser.add_argument("--pipeline", help="Pipeline JSON from jaws core inputs, for a service declared on Contract 0.22.0.")
+    parser.add_argument("--release-id", help="Release to follow.")
     args = parser.parse_args()
     try:
         document = args.binding.read_text() if args.binding else os.environ.get("JAWS_CI_BINDING", "")
@@ -177,6 +193,8 @@ def main():
         if args.mode == "binding":
             output({key: target[key] for key in ("account", "region", "publisher_role")})
             return
+        if args.mode == "follow":
+            sys.exit(follow(target, args.release_id or ""))
         if not LABEL.fullmatch(args.tag or "") or not DIGEST.fullmatch(args.digest or ""):
             parser.error("Provide an immutable --tag and a build --digest.")
         if args.mode != "submit" and args.archive is None:

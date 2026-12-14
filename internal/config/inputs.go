@@ -1,7 +1,9 @@
 package config
 
 import (
+	"maps"
 	"path/filepath"
+	"slices"
 
 	templates "github.com/Jaws-Platform/contract/pipeline"
 
@@ -51,15 +53,16 @@ func ReadContainerBuild(path, deployment string) (ContainerBuild, error) {
 	}
 	version, _ := d.data["contract_version"].(string)
 	if written != nil {
-		pipeline, t, err := readTemplateCopy(root, version)
+		copied, err := readTemplateCopy(root, version)
 		if err != nil {
 			return build, err
 		}
-		if written.Pipeline != pipeline {
-			return build, proj.problem("deployment."+deployment+".pipeline", "%q is not the pipeline in %s, %q; a copy holds one pipeline",
-				written.Pipeline, filepath.Join(root.Name(), templateCopy), pipeline)
+		t, ok := copied[written.Pipeline]
+		if !ok {
+			return build, proj.problem("deployment."+deployment+".pipeline", "%q is not in %s, which has %s; ask your platform owner for a new copy",
+				written.Pipeline, filepath.Join(root.Name(), templateCopy), quotedNames(slices.Sorted(maps.Keys(copied))))
 		}
-		if err := d.fit(deployment, pipeline, t, *written); err != nil {
+		if err := d.fit(deployment, written.Pipeline, t, *written); err != nil {
 			return build, err
 		}
 		if written.Build == nil {

@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -22,9 +23,11 @@ const beaconUsage = `Usage: jaws beacon <command> [options]
 
   gpu <approve|submit|lookup|status|events|cancel|resume|fetch> --project NAME [options]
   submit --project NAME --request-id ID --digest sha256:HEX
-         [--source-repository URI --deployment NAME --policy-revision REVISION [--evidence-digest sha256:HEX]]
-  status --project NAME --operation-id ID
-  cancel --project NAME --operation-id ID
+         [--source-repository URI --deployment NAME --policy-revision REVISION [--evidence-digest sha256:HEX] [--pipeline FILE]]
+  status --project NAME --operation-id ID [--json | --wait [--wait-for 45m] [--summary FILE]]
+  cancel --project NAME --operation-id ID [--json]
+  approve --project NAME --operation-id ID (--key-file FILE | --keychain NAME) [--expires-in 24h]
+  retry  --project NAME --operation-id ID [--json]
   status --service-arn ARN
   upgrade preview --service-arn ARN --plan NEW_FILE [--release TAG]
   upgrade apply --plan FILE --plan-sha256 DIGEST
@@ -50,9 +53,11 @@ func runBeacon(args []string, out, stderr io.Writer, describe func(context.Conte
 		err = beaconStatus(args[1:], out, stderr, describe)
 	case "gpu":
 		err = runGPU(args[1:], out, stderr)
+	case "approve":
+		return runBeaconApprove(args[1:], os.Stdin, out, stderr)
 	case "upgrade":
 		err = beaconUpgrade(context.Background(), args[1:], out, stderr, openBeaconUpgrade())
-	case "submit", "cancel":
+	case "submit", "cancel", "retry":
 		err = beaconOperationCommand(args[0], args[1:], out, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown beacon command %q\n%s\n", args[0], beaconUsage)
@@ -60,6 +65,9 @@ func runBeacon(args []string, out, stderr io.Writer, describe func(context.Conte
 	}
 	if err == nil || errors.Is(err, flag.ErrHelp) {
 		return 0
+	}
+	if errors.Is(err, errReleaseNotCompleted) {
+		return 1
 	}
 	fmt.Fprintf(stderr, "beacon %s failed: %v\n", args[0], err)
 	return 2
@@ -71,6 +79,10 @@ func beaconStatus(args []string, out, stderr io.Writer, describe func(context.Co
 	service := f.String("service-arn", "", "long ECS service ARN of the deployed Beacon")
 	project := f.String("project", "", "enrolled project of the operation")
 	operationID := f.String("operation-id", "", "Beacon operation ID or legacy release ID")
+	wait := f.Bool("wait", false, "follow a release until it ends or needs a person; exit 1 when it went wrong")
+	waitFor := f.Duration("wait-for", 45*time.Minute, "how long to follow it")
+	summary := f.String("summary", "", "Markdown file to append the result to")
+	asJSON := f.Bool("json", false, "print Beacon's answer about a release as JSON")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -89,7 +101,20 @@ func beaconStatus(args []string, out, stderr io.Writer, describe func(context.Co
 		if f.NArg() != 0 {
 			return errors.New("beacon status takes no positional arguments")
 		}
-		return runBeaconOperation("status", beaconOperationInput{project: *project, operationID: *operationID}, out)
+		switch {
+		case !*wait && (*summary != "" || *waitFor != 45*time.Minute):
+			return errors.New("--wait-for and --summary need --wait")
+		case !*wait:
+		case *asJSON:
+			return errors.New("use --json or --wait")
+		case *waitFor <= 0:
+			return errors.New("--wait-for must be a positive duration")
+		case !beaconLabel.MatchString(*project) || !beaconOperationID.MatchString(*operationID):
+			return errors.New("--project and --operation-id must name one release")
+		default:
+			return waitForRelease(*project, *operationID, *waitFor, *summary, out)
+		}
+		return runBeaconOperation("status", beaconOperationInput{project: *project, operationID: *operationID, json: *asJSON}, out)
 	}
 	if f.NArg() != 0 || !beaconServiceARN.MatchString(*service) {
 		return errors.New(beaconECSStatusUsage + " (requires a long ECS service ARN with cluster and service names)")

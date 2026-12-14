@@ -1,3 +1,4 @@
+import argparse
 import hashlib
 import importlib.util
 from pathlib import Path
@@ -97,6 +98,44 @@ class PublishTest(unittest.TestCase):
         ):
             publish_image.verify_publisher(self.target)
         aws.assert_called_once_with(self.target, "sts", "get-caller-identity")
+
+    def submitted(self, pipeline):
+        """Submit, and return the command and the pipeline file it named."""
+        seen = {}
+
+        def run(command, **kwargs):
+            seen["command"] = command
+            if "--pipeline" in command:
+                seen["pipeline"] = Path(command[command.index("--pipeline") + 1]).read_text()
+            return subprocess.CompletedProcess(command, 0, stdout=b'{"operation_id": "r-1"}')
+
+        args = argparse.Namespace(request_id="ci-1", evidence_digest=None, pipeline=pipeline)
+        with patch.object(publish_image.subprocess, "run", run):
+            self.assertEqual(publish_image.submit(self.target, self.digest, args), "r-1")
+        return seen
+
+    def test_submits_the_pipeline_as_written(self):
+        written = '{"pipeline":"p","stage":[{"name":"dev"}]}'
+        seen = self.submitted(written)
+        self.assertEqual(seen["pipeline"], written)
+        self.assertFalse(Path(seen["command"][seen["command"].index("--pipeline") + 1]).exists())
+        self.assertNotIn("--pipeline", self.submitted("")["command"])
+
+    def test_follows_a_release_with_its_verdict(self):
+        for code in (0, 1, 2):
+            calls = []
+
+            def run(command, **kwargs):
+                calls.append((command, kwargs["env"]["JAWS_BEACON_URL"]))
+                return subprocess.CompletedProcess(command, code)
+
+            with patch.object(publish_image.subprocess, "run", run), patch.dict(
+                publish_image.os.environ, {"GITHUB_STEP_SUMMARY": "/tmp/summary"}
+            ):
+                self.assertEqual(publish_image.follow(self.target, "10000000-0000-4000-8000-000000000001"), code)
+            self.assertEqual(calls, [(["jaws", "beacon", "status", "--project", "weather", "--operation-id",
+                                       "10000000-0000-4000-8000-000000000001", "--wait", "--summary", "/tmp/summary"],
+                                      self.target["beacon_url"])])
 
 
 if __name__ == "__main__":

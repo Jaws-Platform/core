@@ -3,7 +3,8 @@ name: Container release
 # Reusable release pipeline for a container-service deployment. The project
 # declaration names the Dockerfile and the image names its check. This workflow
 # builds one linux/amd64 OCI archive, runs the check in it and, when the caller
-# asks for it, publishes that exact digest and submits it to Beacon.
+# asks for it, publishes that exact digest and submits it to Beacon. With a
+# pipeline from Contract 0.22.0, it then follows the release.
 #
 # The build job runs project code, so it never holds an identity token and
 # shares no cache with the publish job.
@@ -46,6 +47,7 @@ jobs:
       contents: read
     outputs:
       project: ${{ steps.inputs.outputs.project }}
+      pipeline: ${{ steps.inputs.outputs.pipeline }}
       artifact-id: ${{ steps.archive.outputs.artifact-id }}
       digest: ${{ steps.image.outputs.digest }}
       archive-sha256: ${{ steps.image.outputs.archive-sha256 }}
@@ -98,17 +100,14 @@ jobs:
         env:
           PROJECT: ${{ inputs.project }}
           DEPLOYMENT: ${{ inputs.deployment }}
-          PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
           inputs="$(jaws core inputs --project "$PROJECT" --deployment "$DEPLOYMENT")"
-          # Submitting without the pipeline would drop the approval it declares.
-          if [[ "$PUBLISH" == true ]] && jq -e 'has("pipeline")' <<<"$inputs" >/dev/null; then
-            echo "::error::This Core release checks a 0.22.0 pipeline but cannot submit one. Keep publishing from 0.20.0 until a release that can."
-            exit 1
-          fi
-          printf 'dockerfile=%s\n' "$(jq -er .dockerfile <<<"$inputs")" >> "$GITHUB_OUTPUT"
-          printf 'project=%s\n' "$(jq -er .project <<<"$inputs")" >> "$GITHUB_OUTPUT"
+          dockerfile="$(jq -er .dockerfile <<<"$inputs")"
+          project="$(jq -er .project <<<"$inputs")"
+          # Empty before Contract 0.22.0. Beacon refuses a release without the pipeline it needs.
+          pipeline="$(jq -c '.pipeline // empty' <<<"$inputs")"
+          printf '%s\n' "dockerfile=$dockerfile" "project=$project" "pipeline=$pipeline" >> "$GITHUB_OUTPUT"
       - name: Install image tooling
         run: |
           sudo apt-get update
@@ -165,7 +164,7 @@ jobs:
     if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 65 # It follows a release for up to 45.
     permissions:
       contents: read
       id-token: write
@@ -205,8 +204,10 @@ jobs:
           tag: ci-${{ github.run_id }}
           digest: ${{ needs.build.outputs.digest }}
           evidence-digest: ${{ needs.build.outputs.evidence }}
+          pipeline: ${{ needs.build.outputs.pipeline }}
           request-id: ${{ github.event.repository.name }}-ci-${{ github.run_id }}
       - name: Record the release
+        if: needs.build.outputs.pipeline == '' # Following one records it.
         env:
           IMAGE_DIGEST: ${{ steps.publication.outputs.digest }}
           RELEASE_ID: ${{ steps.publication.outputs.release-id }}

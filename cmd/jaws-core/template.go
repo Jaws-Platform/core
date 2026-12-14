@@ -14,24 +14,23 @@ import (
 	"github.com/Jaws-Platform/core/internal/config"
 )
 
-const templateUsage = "usage: jaws-core template --platform PATH --project NAME --deployment NAME"
+const templateUsage = "usage: jaws-core template --platform PATH --project NAME"
 
-// runTemplate prints the copy of a deployment's template that the project
-// keeps as .jaws/pipeline.hcl.
+// runTemplate prints the copy of a project's templates that it keeps as
+// .jaws/pipeline.hcl.
 func runTemplate(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("template", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	platform := fs.String("platform", "", platformHelp)
 	project := fs.String("project", "", "enrolled project name")
-	deployment := fs.String("deployment", "", "deployment name")
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *platform == "" || *project == "" || *deployment == "" {
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *platform == "" || *project == "" {
 		return errors.New(templateUsage)
 	}
 	hub, err := config.LoadPlatform(*platform)
 	if err != nil {
 		return err
 	}
-	raw, err := hub.TemplateFile(*project, *deployment)
+	raw, err := hub.TemplateFile(*project)
 	if err != nil {
 		return err
 	}

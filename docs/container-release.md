@@ -33,7 +33,7 @@ Any CI system can do the same. `--digest` and `--result FILE` write the record w
 
 ## Write out the pipeline from Contract 0.22.0
 
-**You can check a 0.22.0 pipeline with this release, but not publish one.** The workflow stops a `publish: true` run before the build, because submitting the image without its pipeline would drop the approval it declares. Keep releasing from 0.20.0 until a Core release can submit it.
+**Your owner enrolls the deployment before you publish with 0.22.0.** Beacon refuses a pipeline that it was not configured for. Checking one in a pull request needs no enrollment. [Owner's guide](releases.md)
 
 `.jaws/project.hcl` shows every stage and the values you chose:
 
@@ -63,7 +63,7 @@ deployment "release" {
 Keep a copy of your owner's template beside it as `.jaws/pipeline.hcl`. Only the owner can write it, because it comes from their files:
 
 ```sh
-jaws core template --platform "$OWNER" --project catalog-api --deployment release > pipeline.hcl
+jaws core template --platform "$OWNER" --project catalog-api > pipeline.hcl
 ```
 
 The workflow compares the two files and stops on the first run that does not fit, with the line to change:
@@ -72,7 +72,9 @@ The workflow compares the two files and stops on the first run that does not fit
 .jaws/project.hcl:18: deployment.release.stage.prod.healthy_for: "2m" is below the template's range, 5m to 30m
 ```
 
-It also stops when the copy is missing or was written for another contract version. Ask your owner for a new copy then. The copy holds one pipeline, so this workflow can check only the deployments of a project that share it. The copy grants nothing, and an old one can pass a value that the owner no longer allows. `jaws core validate` with the owner's files is the check that counts.
+It also stops when the copy is missing or was written for another contract version. Ask your owner for a new copy then. The copy holds every pipeline that the project's service deployments use, and each deployment is checked against its own. The copy grants nothing, and an old one can pass a value that the owner no longer allows. `jaws core validate` with the owner's files is the check that counts.
+
+With `publish: true` the workflow submits the image with this pipeline and follows the release. The job summary shows each stage. The job passes when the release completes or waits for an approval, and fails when the release fails, is held or is cancelled. A release that still runs after 45 minutes goes on without the job: follow it with `jaws beacon status`. The job also fails when Beacon gives no answer for 10 minutes, and the summary then shows what was known last. To release again after a failure, start a new run. A job that is run again finds the same release.
 
 ## Call the workflow
 
