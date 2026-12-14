@@ -72,7 +72,7 @@ The workflow compares the two files and stops on the first run that does not fit
 .jaws/project.hcl:18: deployment.release.stage.prod.healthy_for: "2m" is below the template's range, 5m to 30m
 ```
 
-It also stops when the copy is missing or was written for another contract version. Ask your owner for a new copy then. The copy grants nothing, and an old one can pass a value that the owner no longer allows. `jaws core validate` with the owner's files is the check that counts.
+It also stops when the copy is missing or was written for another contract version. Ask your owner for a new copy then. The copy holds one pipeline, so this workflow can check only the deployments of a project that share it. The copy grants nothing, and an old one can pass a value that the owner no longer allows. `jaws core validate` with the owner's files is the check that counts.
 
 ## Call the workflow
 
