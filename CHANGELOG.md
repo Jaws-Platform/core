@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.0](https://github.com/Jaws-Platform/core/compare/v0.37.0...v0.38.0) (2026-12-14)
+
+
+### Features
+
+* **cli:** authenticate private gpu operations with mutual tls ([#103](https://github.com/Jaws-Platform/core/issues/103)) ([df7321a](https://github.com/Jaws-Platform/core/commit/df7321aa8771c00ff60b315ad88fe1a6ff51465a))
+
 ## [0.37.0](https://github.com/Jaws-Platform/core/compare/v0.36.0...v0.37.0) (2026-12-14)
 
 
