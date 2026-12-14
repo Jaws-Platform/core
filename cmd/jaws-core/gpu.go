@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,15 +26,38 @@ import (
 	"github.com/Jaws-Platform/core/internal/record"
 )
 
-// The managed client is intentionally restricted to the separate loopback
-// profile until private transport, independent issuers and hardware qualify.
+// Private credentials select a dedicated mTLS listener. Never fall back to
+// a local bearer token or send a client certificate to a release gateway.
+func gpuEndpoint() (string, *tls.Config, error) {
+	ca, cert, key := os.Getenv("JAWS_GPU_CA"), os.Getenv("JAWS_GPU_CERT"), os.Getenv("JAWS_GPU_KEY")
+	if ca == "" && cert == "" && key == "" {
+		origin, err := beaconLocalOrigin()
+		return origin, nil, err
+	}
+	raw := os.Getenv("JAWS_BEACON_URL")
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || raw != "https://"+u.Host || u.User != nil || os.Getenv("JAWS_BEACON_TOKEN") != "" {
+		return "", nil, errors.New("private GPU requires a dedicated HTTPS origin without a bearer token")
+	}
+	pem, err := os.ReadFile(ca)
+	roots := x509.NewCertPool()
+	if err != nil || !roots.AppendCertsFromPEM(pem) {
+		return "", nil, errors.New("invalid GPU CA")
+	}
+	pair, err := tls.LoadX509KeyPair(cert, key)
+	if err != nil {
+		return "", nil, errors.New("invalid GPU client identity")
+	}
+	return raw, &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{pair}}, nil
+}
+
 func gpuHTTP(project, path string, body any) (*http.Response, error) {
-	origin, err := beaconLocalOrigin()
+	origin, secure, err := gpuEndpoint()
 	if err != nil {
 		return nil, err
 	}
 	token := os.Getenv("JAWS_BEACON_TOKEN")
-	if !beaconBearerToken.MatchString(token) || !beaconLabel.MatchString(project) {
+	if secure == nil && !beaconBearerToken.MatchString(token) || !beaconLabel.MatchString(project) {
 		return nil, errors.New("missing GPU identity or project")
 	}
 	method := "GET"
@@ -44,11 +70,13 @@ func gpuHTTP(project, path string, body any) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if secure == nil {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("Accept", gpu.Media)
 	req.Header.Set("Content-Type", gpu.Media)
 	client := &http.Client{
-		Transport:     &http.Transport{DisableKeepAlives: true},
+		Transport:     &http.Transport{DisableKeepAlives: true, TLSClientConfig: secure, DisableCompression: true},
 		Timeout:       30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -174,7 +202,7 @@ const gpuUsage = `Usage: jaws beacon gpu <action> --project NAME [options]
 Use the SHA256 returned by jaws core job plan. Each qualification and training
 campaign needs a separate signed approval and spend grant. The submit receipt
 contains the operation ID. Use lookup with the same request ID after a lost reply.
-Only the loopback fixture is supported. Set JAWS_BEACON_URL and JAWS_BEACON_TOKEN.`
+Set JAWS_BEACON_URL with JAWS_GPU_CA, JAWS_GPU_CERT and JAWS_GPU_KEY for private mTLS, or JAWS_BEACON_TOKEN for loopback only.`
 
 func runGPU(args []string, out, stderr io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {

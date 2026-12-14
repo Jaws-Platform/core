@@ -36,7 +36,7 @@ const jobUsage = `Usage: jaws core job <command> [options]
   enrollment  Compile an unsigned policy from owner declarations and --bindings FILE.
 
 Use --platform PATH and --job NAME. For preview and plan, supply --image-digest sha256:HEX.
-Managed plans require a loopback Beacon endpoint and a protected JAWS_GPU_ROOT.
+Managed plans require a private mTLS or loopback Beacon endpoint and a protected JAWS_GPU_ROOT.
 Run jaws core job <command> --help for flags or jaws beacon gpu --help for submission.`
 
 func runJob(args []string, out, stderr io.Writer) error {
