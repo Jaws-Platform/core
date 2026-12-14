@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ const beaconUsage = `Usage: jaws beacon <command> [options]
          [--source-repository URI --deployment NAME --policy-revision REVISION [--evidence-digest sha256:HEX] [--pipeline FILE]]
   status --project NAME --operation-id ID [--json]
   cancel --project NAME --operation-id ID [--json]
+  approve --project NAME --operation-id ID (--key-file FILE | --keychain NAME) [--expires-in 24h]
   retry  --project NAME --operation-id ID [--json]
   status --service-arn ARN
   upgrade preview --service-arn ARN --plan NEW_FILE [--release TAG]
@@ -51,6 +53,8 @@ func runBeacon(args []string, out, stderr io.Writer, describe func(context.Conte
 		err = beaconStatus(args[1:], out, stderr, describe)
 	case "gpu":
 		err = runGPU(args[1:], out, stderr)
+	case "approve":
+		return runBeaconApprove(args[1:], os.Stdin, out, stderr)
 	case "upgrade":
 		err = beaconUpgrade(context.Background(), args[1:], out, stderr, openBeaconUpgrade())
 	case "submit", "cancel", "retry":
