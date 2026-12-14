@@ -20,6 +20,7 @@ const beaconECSStatusUsage = "usage: jaws beacon status --service-arn ARN"
 
 const beaconUsage = `Usage: jaws beacon <command> [options]
 
+  gpu <approve|submit|lookup|status|events|cancel|resume|fetch> --project NAME [options]
   submit --project NAME --request-id ID --digest sha256:HEX
          [--source-repository URI --deployment NAME --policy-revision REVISION [--evidence-digest sha256:HEX]]
   status --project NAME --operation-id ID
@@ -28,8 +29,9 @@ const beaconUsage = `Usage: jaws beacon <command> [options]
   upgrade preview --service-arn ARN --plan NEW_FILE [--release TAG]
   upgrade apply --plan FILE --plan-sha256 DIGEST
 
-Set JAWS_BEACON_URL to the private API stage URL and use an authorized AWS role.
-The local fixture also accepts a loopback URL and JAWS_BEACON_TOKEN.`
+For releases, set JAWS_BEACON_URL to the private API stage URL and use an authorized AWS role.
+The local fixture also accepts a loopback URL and JAWS_BEACON_TOKEN.
+GPU commands support only the loopback fixture. Run jaws beacon gpu --help for details.`
 
 // A long ECS service ARN pins the AWS partition, region, account and cluster.
 var beaconServiceARN = regexp.MustCompile(`^arn:[a-z0-9-]+:ecs:[a-z0-9-]+:[0-9]{12}:service/[A-Za-z0-9_-]{1,255}/[A-Za-z0-9_-]{1,255}$`)
@@ -46,6 +48,8 @@ func runBeacon(args []string, out, stderr io.Writer, describe func(context.Conte
 		return 0
 	case "status":
 		err = beaconStatus(args[1:], out, stderr, describe)
+	case "gpu":
+		err = runGPU(args[1:], out, stderr)
 	case "upgrade":
 		err = beaconUpgrade(context.Background(), args[1:], out, stderr, openBeaconUpgrade())
 	case "submit", "cancel":
