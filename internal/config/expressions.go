@@ -300,6 +300,9 @@ func (d *declaration) dynamic(block *hclsyntax.Block, prefix string, allowed []s
 		return err
 	}
 	field := fieldPath(prefix, name)
+	if name == "build" && slices.Contains(allowed, name) {
+		return at(block.LabelRanges[0], "a dynamic block cannot generate build")
+	}
 	if !slices.Contains(allowed, name) {
 		return at(block.LabelRanges[0], "%s blocks are not supported here", name)
 	}
@@ -428,7 +431,11 @@ func (d *declaration) evaluated(field string) string {
 				m, ok := value.(map[string]any)
 				if !ok {
 					if list, isList := value.([]any); isList {
-						if n, err := strconv.Atoi(part); err == nil && n < len(list) {
+						n, err := strconv.Atoi(part)
+						if err != nil {
+							n = slices.IndexFunc(list, func(s any) bool { return stageName(s) == part })
+						}
+						if n >= 0 && n < len(list) {
 							value = list[n]
 							continue
 						}

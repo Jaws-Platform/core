@@ -4,6 +4,8 @@ The JAWS publishing action copies an existing OCI archive into the first-stage E
 
 Use the version of Core that includes the CI admission flags. The runner needs Python 3.10+, AWS CLI v2, Skopeo with OCI archive support, and the V2 `jaws` executable on PATH for submission. Set `JAWS_BIN` to use an explicitly pinned Core binary installed outside PATH. Use a runner that can reach ECR and the configured private Beacon endpoint. The calling job grants `id-token: write` and runs on the enrolled protected ref or environment. The helper uses the platform's temporary AWS role credentials.
 
+**Do not use this action for a service declared on Contract 0.22.0.** The action does not read the project file, and this release cannot submit the pipeline it declares, so Beacon would never see its approval or healthy period. Keep that service on 0.20.0 until a Core release can submit a pipeline. [Service pipelines](container-release.md#write-out-the-pipeline-from-contract-0220)
+
 ## Enroll the publisher
 
 The owner uses the JAWS release tooling module to bind or create an immutable first-stage ECR repository, enroll the exact GitHub OIDC subject, and grant submission to one private Beacon project. Store its non-secret `ci_binding` JSON in the project’s authorized CI configuration, for example in an environment variable named `JAWS_CI_BINDING`. The tooling owner independently wires the corresponding `beacon_publisher` output into the protected API configuration. Each account keeps its own image repository. The project runner never needs deployment credentials.

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Jaws-Platform/contract"
@@ -24,7 +25,7 @@ import (
 
 var registryBlocks = map[string][]string{
 	"accounts": {"account"}, "sites": {"site"}, "pipelines": {"pipeline"},
-	"organizations": {"organization"}, "identities": {"managed_group"},
+	"organizations": {"organization"}, "identities": {"managed_group", "approver"},
 	"profiles": {"profile"}, "projects": {"project"}, "infrastructure": {"infrastructure"},
 	"applications": {"application"}, "environments": {"environment"},
 	// Legacy blocks remain parseable for read-only upgrade diagnostics.
@@ -165,6 +166,8 @@ func (d *declaration) originReference(expr hclsyntax.Expression, field string) (
 	return map[string]any{"resource": resource.Name, "capability": output.Name}, nil
 }
 
+const oneBuild = "expected one build block without a label"
+
 func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string) (map[string]any, error) {
 	result := map[string]any{}
 	for _, name := range slices.Sorted(maps.Keys(body.Attributes)) {
@@ -172,6 +175,9 @@ func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string
 		field := fieldPath(prefix, name)
 		d.positions[field] = attr.NameRange
 		if slices.Contains(allowed, name) {
+			if name == "build" {
+				return nil, d.problem(field, oneBuild)
+			}
 			return nil, d.problem(field, "expected a labeled block")
 		}
 		var val any
@@ -204,6 +210,17 @@ func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string
 		}
 		field := fieldPath(prefix, name)
 		d.positions[field] = block.TypeRange
+		if name == "build" && slices.Contains(allowed, name) {
+			if _, exists := result[name]; exists || len(block.Labels) != 0 {
+				return nil, d.problem(field, oneBuild)
+			}
+			attrs, err := d.body(block.Body, field, nil)
+			if err != nil {
+				return nil, err
+			}
+			result[name] = attrs
+			continue
+		}
 		if !slices.Contains(allowed, name) || len(block.Labels) != 1 {
 			return nil, d.problem(field, "expected a supported block with one quoted label")
 		}
@@ -219,14 +236,18 @@ func (d *declaration) body(body *hclsyntax.Body, prefix string, allowed []string
 }
 
 // entry normalizes one labeled block, written or generated, into its parent.
+// Stages run in the order they are written, so they form a list and carry
+// their label as a name. Every other block is an entry in a map.
 func (d *declaration) entry(result map[string]any, name, field, label string, at hcl.Range, body *hclsyntax.Body) error {
+	child := fieldPath(field, label)
+	stages, _ := result[name].([]any)
 	entries, _ := result[name].(map[string]any)
-	if entries == nil {
+	if entries == nil && name != "stage" {
 		entries = map[string]any{}
 		result[name] = entries
 	}
-	child := fieldPath(field, label)
-	if _, exists := entries[label]; exists {
+	_, exists := entries[label]
+	if exists || slices.ContainsFunc(stages, func(s any) bool { return stageName(s) == label }) {
 		return rangeProblem(at, child, "duplicate block label, first declared at %s", d.positions[child])
 	}
 	d.positions[child] = at
@@ -234,8 +255,69 @@ func (d *declaration) entry(result map[string]any, name, field, label string, at
 	if err != nil {
 		return err
 	}
+	if name == "stage" {
+		if _, written := attrs["name"]; written {
+			return d.problem(child+".name", "unexpected field; the label names the stage")
+		}
+		attrs["name"] = label
+		result[name] = append(stages, attrs)
+		return nil
+	}
 	entries[label] = attrs
 	return nil
+}
+
+func stageName(stage any) string {
+	fields, _ := stage.(map[string]any)
+	name, _ := fields["name"].(string)
+	return name
+}
+
+// named joins a schema location into a field, with the label of a stage in
+// place of its index.
+func (d *declaration) named(location []string) string {
+	parts := slices.Clone(location)
+	var value any = d.data
+	for i, part := range location {
+		switch v := value.(type) {
+		case map[string]any:
+			value = v[part]
+		case []any:
+			n, err := strconv.Atoi(part)
+			if err != nil || n < 0 || n >= len(v) {
+				return strings.Join(parts, ".")
+			}
+			value = v[n]
+			if name := stageName(value); name != "" && location[i-1] == "stage" {
+				parts[i] = name
+			}
+		}
+	}
+	return strings.Join(parts, ".")
+}
+
+// cause follows a schema error to its first detail, or to a field name that is
+// not allowed. A deployment has two forms, and one with stages is judged as the
+// second, which is the service's.
+func (d *declaration) cause(v *jsonschema.ValidationError) *jsonschema.ValidationError {
+	for len(v.Causes) > 0 {
+		if _, name := v.ErrorKind.(*kind.PropertyNames); name {
+			return v
+		}
+		next := v.Causes[0]
+		at := v.InstanceLocation
+		if _, forms := v.ErrorKind.(*kind.OneOf); forms && len(v.Causes) == 2 && len(at) == 2 && at[0] == "deployment" {
+			entries, _ := d.data["deployment"].(map[string]any)
+			fields, _ := entries[at[1]].(map[string]any)
+			for _, key := range []string{"pipeline", "build", "stage"} {
+				if _, ok := fields[key]; ok {
+					next = v.Causes[1]
+				}
+			}
+		}
+		v = next
+	}
+	return v
 }
 
 func nestedBlocks(parent string) []string {
@@ -244,6 +326,8 @@ func nestedBlocks(parent string) []string {
 		return []string{"ou", "access"}
 	case "account":
 		return []string{"access"}
+	case "pipeline", "deployment": // Schemas before 0.22.0 refuse both blocks.
+		return []string{"build", "stage"}
 	default:
 		return nil
 	}
@@ -330,6 +414,9 @@ func (d *declaration) loadRegistries(regs []registry) error {
 				return d.problem(block, "declare all %s blocks in %s", block, path)
 			}
 			entries := reg.data[block]
+			if entries == nil && block == "approver" {
+				continue // Schemas before 0.22.0 do not have it.
+			}
 			if entries == nil {
 				entries = map[string]any{}
 			}
@@ -355,16 +442,12 @@ func readDeclaration(path, typ string) (*declaration, error) {
 		return nil, err
 	}
 	defer root.Close()
+	if typ != "platform" {
+		return readProjectFile(root, name, "deployment", "job", "resource")
+	}
 	d, err := parseDeclaration(root, name)
 	if err != nil {
 		return nil, err
-	}
-	if typ != "platform" {
-		d.project = true
-		if err := d.literalOnly(); err != nil {
-			return nil, err
-		}
-		return d, d.read([]string{"deployment", "job", "resource"})
 	}
 	version, err := d.header("contract_version")
 	if err != nil {
@@ -406,12 +489,30 @@ func readDeclaration(path, typ string) (*declaration, error) {
 	return d, d.loadRegistries(regs)
 }
 
+// readProjectFile reads a file that a project keeps, in which every value is
+// literal.
+func readProjectFile(root *os.Root, name string, blocks ...string) (*declaration, error) {
+	d, err := parseDeclaration(root, name)
+	if err != nil {
+		return nil, err
+	}
+	return d, d.readLiteral(blocks...)
+}
+
+func (d *declaration) readLiteral(blocks ...string) error {
+	d.project = true
+	if err := d.literalOnly(); err != nil {
+		return err
+	}
+	return d.read(blocks)
+}
+
 func (d *declaration) validate(typ string) error {
 	name := typ + ".schema.json"
 	version, _ := d.data["contract_version"].(string)
 	schemas, err := contract.SchemasFor(version)
 	if err != nil {
-		return d.problem("contract_version", "unsupported Contract version %q; use 0.11.0 through 0.20.0", version)
+		return d.problem("contract_version", "unsupported Contract version %q; use 0.11.0 through 0.20.0, or 0.22.0", version)
 	}
 	file, err := schemas.Open(name)
 	if err != nil {
@@ -435,17 +536,52 @@ func (d *declaration) validate(typ string) error {
 	if err = schema.Validate(d.data); err != nil {
 		var v *jsonschema.ValidationError
 		if errors.As(err, &v) {
-			for len(v.Causes) > 0 {
-				v = v.Causes[0]
+			v = d.cause(v)
+			if _, key := v.ErrorKind.(*kind.PropertyNames); key {
+				if one, err := c.Compile(name + "#/$defs/pipeline"); err == nil {
+					if err := d.pipelineFields(one); err != nil {
+						return err
+					}
+				}
+				for len(v.Causes) > 0 {
+					v = v.Causes[0]
+				}
 			}
 			parts := v.InstanceLocation
+			if len(parts) > 1 && parts[0] == "pipeline" && writesPipelines(version) {
+				entries, _ := d.data["pipeline"].(map[string]any)
+				if fields, _ := entries[parts[1]].(map[string]any); fields["stage"] != nil && fields["workload"] == "container-service" {
+					// The contract's package explains its own limits better.
+					if _, err := d.template(parts[1], fields); err != nil {
+						return err
+					}
+				}
+			}
 			if extra, ok := v.ErrorKind.(*kind.AdditionalProperties); ok && len(extra.Properties) > 0 {
 				parts = append(slices.Clone(parts), extra.Properties[0])
 			}
-			field := strings.Join(parts, ".")
+			field := d.named(parts)
 			return d.problem(field, "%s%s", v, d.evaluated(field))
 		}
 		return err
+	}
+	return nil
+}
+
+// pipelineFields reports a field that a pipeline's workload does not take. It
+// checks one pipeline at a time because jsonschema v6.0.3 does not copy the
+// location of a property name error, and checking the next block overwrites it.
+func (d *declaration) pipelineFields(schema *jsonschema.Schema) error {
+	entries, _ := d.data["pipeline"].(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		var v *jsonschema.ValidationError
+		if !errors.As(schema.Validate(entries[name]), &v) {
+			continue
+		}
+		if bad, ok := d.cause(v).ErrorKind.(*kind.PropertyNames); ok {
+			fields, _ := entries[name].(map[string]any)
+			return d.problem("pipeline."+name+"."+bad.Property, "unexpected field for workload %q", fields["workload"])
+		}
 	}
 	return nil
 }
@@ -526,7 +662,9 @@ func canonical(value any, path ...string) any {
 		}
 		return out
 	case []any:
-		if len(path) == 3 && path[0] == "application" && path[2] == "environments" {
+		// A template's digest covers the order of its choices.
+		if len(path) == 3 && path[0] == "application" && path[2] == "environments" ||
+			path[0] == "pipeline" && path[len(path)-1] == "one_of" {
 			return v
 		}
 		items := make([]string, len(v))

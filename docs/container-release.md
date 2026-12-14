@@ -10,6 +10,8 @@ deployment "release" {
 }
 ```
 
+From Contract 0.22.0 the project [writes out its pipeline](#write-out-the-pipeline-from-contract-0220) instead.
+
 The workflow builds the Dockerfile's directory for linux/amd64 into one OCI archive. That archive is the image that is published and promoted.
 
 The image names one command that knows whether the service works:
@@ -28,6 +30,49 @@ jaws core check --image service:candidate
 ```
 
 Any CI system can do the same. `--digest` and `--result FILE` write the record whose digest is submitted with the image, and `--summary FILE` appends Markdown. The command exits 1 when the check fails and 2 when it could not run.
+
+## Write out the pipeline from Contract 0.22.0
+
+**You can check a 0.22.0 pipeline with this release, but not publish one.** The workflow stops a `publish: true` run before the build, because submitting the image without its pipeline would drop the approval it declares. Keep releasing from 0.20.0 until a Core release can submit it.
+
+`.jaws/project.hcl` shows every stage and the values you chose:
+
+```hcl
+contract_version = "0.22.0"
+project          = "catalog-api"
+
+deployment "release" {
+  pipeline = "service-release"
+
+  build {
+    dockerfile = "Dockerfile"
+    check      = "image"
+  }
+
+  stage "dev" {
+    check = "image"
+  }
+
+  stage "prod" {
+    approval    = "platform-owner"
+    healthy_for = "5m"
+  }
+}
+```
+
+Keep a copy of your owner's template beside it as `.jaws/pipeline.hcl`. Only the owner can write it, because it comes from their files:
+
+```sh
+jaws core template --platform "$OWNER" --project catalog-api --deployment release > pipeline.hcl
+```
+
+The workflow compares the two files and stops on the first run that does not fit, with the line to change:
+
+```text
+.jaws/project.hcl:18: deployment.release.stage.prod.healthy_for: "2m" is below the template's range, 5m to 30m
+```
+
+It also stops when the copy is missing or was written for another contract version. Ask your owner for a new copy then. The copy holds one pipeline, so this workflow can check only the deployments of a project that share it. The copy grants nothing, and an old one can pass a value that the owner no longer allows. `jaws core validate` with the owner's files is the check that counts.
 
 ## Call the workflow
 
@@ -53,7 +98,7 @@ jobs:
 
 The job that runs project code holds no identity token. The caller grants `id-token: write` for the publish job, which never checks out the project. Pull requests from forks build and check with a read-only token and no secrets. To review a fork's changes before they run, require approval for outside contributors in the repository's Actions settings.
 
-The workflow builds the Core client and uses the publishing action from the same Core commit it was called at. Pin the workflow by tag or commit. `jaws core inputs --project PATH --deployment NAME` prints what the workflow reads from the declaration. It checks the project schema and the Dockerfile path but has no platform file, so it cannot tell whether the owner delegated the build. Publication stops when the binding names another project or deployment.
+The workflow builds the Core client and uses the publishing action from the same Core commit it was called at. Pin the workflow by tag or commit. `jaws core inputs --project PATH --deployment NAME` prints what the workflow reads from the declaration. It checks the project schema, the Dockerfile path and, from Contract 0.22.0, the template copy. It has no platform file, so it cannot tell whether the owner delegated the build. Publication stops when the binding names another project or deployment.
 
 ## What a passing check proves
 

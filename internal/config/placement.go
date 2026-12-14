@@ -103,6 +103,9 @@ func (p *Platform) readApplications() error {
 		return err
 	}
 	p.revision = fmt.Sprintf("%x", sha256.Sum256(policy))
+	if err := p.readTemplates(); err != nil {
+		return err
+	}
 	p.AccountByID = map[string]string{}
 	p.ApplicationsByAccount = map[string][]string{}
 	p.ProjectIDsByApplication = map[string][]string{}
@@ -209,6 +212,9 @@ func (p *Platform) readApplications() error {
 		seen := map[string]string{}
 		for i, step := range pipe.Stages {
 			field := fmt.Sprintf("pipeline.%s.stages.%d.target", name, i)
+			if pipe.Template != nil {
+				field = "pipeline." + name + ".stage." + step.Target
+			}
 			if err := p.workload(field, step.Target); err != nil {
 				return err
 			}

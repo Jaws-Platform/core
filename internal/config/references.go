@@ -15,8 +15,12 @@ import (
 const applicationVersion = "0.16.0"
 
 func typedVersion(version any) bool {
-	return version == applicationVersion || version == "0.17.0" || version == "0.18.0" || version == "0.19.0" || version == "0.20.0"
+	return version == applicationVersion || version == "0.17.0" || version == "0.18.0" || version == "0.19.0" || version == "0.20.0" || version == "0.22.0"
 }
+
+// writesPipelines reports whether owners write service pipelines as templates
+// and projects write them out. Every later version must be added here too.
+func writesPipelines(version any) bool { return version == "0.22.0" }
 
 // A capsule cannot be forged with an HCL object or converted from a string.
 // Collect symbols before evaluation so dynamic labels and forward references

@@ -1,6 +1,10 @@
 package config
 
 import (
+	"path/filepath"
+
+	templates "github.com/Jaws-Platform/contract/pipeline"
+
 	"github.com/Jaws-Platform/core/internal/artifact"
 )
 
@@ -10,14 +14,22 @@ type ContainerBuild struct {
 	Project    string `json:"project"`
 	Deployment string `json:"deployment"`
 	Dockerfile string `json:"dockerfile"`
+	// The pipeline the deployment writes out, from Contract 0.22.0.
+	Pipeline *templates.Project `json:"pipeline,omitempty"`
 }
 
 // ReadContainerBuild reads one deployment's build inputs without a platform.
-// The schema and path checks apply. Nothing here checks that the owner
-// delegated the build or enrolled the project.
+// The schema and path checks apply, and a written pipeline must fit the copy of
+// its template beside the declaration. Nothing here checks that the owner
+// delegated the build or enrolled the project, or that the copy is current.
 func ReadContainerBuild(path, deployment string) (ContainerBuild, error) {
 	var build ContainerBuild
-	d, err := readDeclaration(path, "project")
+	root, name, err := openEntry(path, "project")
+	if err != nil {
+		return build, err
+	}
+	defer root.Close()
+	d, err := readProjectFile(root, name, "deployment", "job", "resource")
 	if err != nil {
 		return build, err
 	}
@@ -32,6 +44,31 @@ func ReadContainerBuild(path, deployment string) (ContainerBuild, error) {
 	op, ok := proj.Deployment[deployment]
 	if !ok {
 		return build, proj.problem("deployment", "no deployment %q", deployment)
+	}
+	written, err := d.serviceProject(deployment)
+	if err != nil {
+		return build, err
+	}
+	version, _ := d.data["contract_version"].(string)
+	if written != nil {
+		pipeline, t, err := readTemplateCopy(root, version)
+		if err != nil {
+			return build, err
+		}
+		if written.Pipeline != pipeline {
+			return build, proj.problem("deployment."+deployment+".pipeline", "%q is not the pipeline in %s, %q; a copy holds one pipeline",
+				written.Pipeline, filepath.Join(root.Name(), templateCopy), pipeline)
+		}
+		if err := d.fit(deployment, pipeline, t, *written); err != nil {
+			return build, err
+		}
+		if written.Build == nil {
+			return build, proj.problem("deployment."+deployment, "this pipeline has no build block, so there is no image to build")
+		}
+		return ContainerBuild{Project: proj.Name, Deployment: deployment, Dockerfile: written.Build.Dockerfile, Pipeline: written}, nil
+	}
+	if writesPipelines(version) {
+		return build, proj.problem("deployment."+deployment, "from Contract 0.22.0 a service writes out its pipeline in place of inputs")
 	}
 	where := "deployment." + deployment + ".inputs"
 	dockerfile, _ := op.Inputs["dockerfile"].(string)
