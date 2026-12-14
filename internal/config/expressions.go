@@ -300,7 +300,7 @@ func (d *declaration) dynamic(block *hclsyntax.Block, prefix string, allowed []s
 		return err
 	}
 	field := fieldPath(prefix, name)
-	if !slices.Contains(allowed, name) {
+	if !slices.Contains(allowed, name) || name == "build" {
 		return at(block.LabelRanges[0], "%s blocks are not supported here", name)
 	}
 	body := block.Body
