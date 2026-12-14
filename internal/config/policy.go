@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	templates "github.com/Jaws-Platform/contract/pipeline"
+
 	"github.com/Jaws-Platform/core/internal/artifact"
 )
 
@@ -28,6 +30,7 @@ type Platform struct {
 	Offerings    map[string]offering         `json:"infrastructure"`
 	Projects     map[string]projectBinding   `json:"project"`
 	Applications map[string]application      `json:"application"`
+	Approvers    map[string]approver         `json:"approver"`
 }
 
 type siteRegistration struct {
@@ -94,11 +97,8 @@ type pipeline struct {
 	Profiles                      []string `json:"allowed_profiles"`
 	Paths                         []string `json:"allowed_paths"`
 	Reads, Writes                 []string
-	Stages                        []struct {
-		Target string
-		Before []gate `json:"before_deploy"`
-		After  []gate `json:"after_deploy"`
-	}
+	Stages                        []stageTarget
+	Template                      *templates.Template `json:"-"` // set from Contract 0.22.0
 }
 
 type operationBinding struct {

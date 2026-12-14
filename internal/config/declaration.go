@@ -602,7 +602,9 @@ func canonical(value any, path ...string) any {
 		}
 		return out
 	case []any:
-		if len(path) == 3 && path[0] == "application" && path[2] == "environments" {
+		// A template's digest covers the order of its choices.
+		if len(path) == 3 && path[0] == "application" && path[2] == "environments" ||
+			path[0] == "pipeline" && path[len(path)-1] == "one_of" {
 			return v
 		}
 		items := make([]string, len(v))

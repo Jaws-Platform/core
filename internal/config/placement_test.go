@@ -181,7 +181,7 @@ func TestCustomAndSharedContracts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if review.ContractVersion != "0.20.0" {
+		if review.ContractVersion != "0.22.0" {
 			t.Fatal("missing version")
 		}
 		if suite == "shared" {
@@ -241,7 +241,7 @@ func TestActivationDoesNotGrantPromotion(t *testing.T) {
 	if err = p.CheckProjectTarget("catalog-api", "555555555555", "us-east-1"); err == nil {
 		t.Fatal("activation expanded permission")
 	}
-	registry("pipelines", `{ target = "prod"`, `{ target = "stage" }, { target = "prod"`)
+	registry("pipelines", `stage "prod"`, "stage \"stage\" {}\n  stage \"prod\"")
 	if _, err = load(); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatal("ungranted stage", err)
 	}
@@ -255,10 +255,10 @@ func TestActivationDoesNotGrantPromotion(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps := r.Projects["catalog-api"].Deployments["release"].Stages
-	if len(steps) != 3 || steps[1].AccountAlias != "candidate" || len(steps[2].Before) != 1 {
+	if len(steps) != 3 || steps[1].AccountAlias != "candidate" || steps[2].Approval == nil {
 		t.Fatal("lost step or gate")
 	}
-	registry("pipelines", `{ target = "stage" }, { target = "prod"`, `{ target = "prod" }, { target = "stage"`)
+	registry("pipelines", "stage \"stage\" {}\n  stage \"prod\"", "stage \"prod\" {}\n  stage \"stage\"")
 	if _, err = load(); err == nil || !strings.Contains(err.Error(), "forward") {
 		t.Fatal("permitted reversal", err)
 	}

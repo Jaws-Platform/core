@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"slices"
+
+	templates "github.com/Jaws-Platform/contract/pipeline"
 )
 
 // ToolingReview describes declarations, before any account or target has been observed.
@@ -36,6 +38,10 @@ type enrolledStage struct {
 	AccountID    string `json:"aws_account_id"`
 	Before       []gate `json:"before_deploy,omitempty"`
 	After        []gate `json:"after_deploy,omitempty"`
+	// From Contract 0.22.0: the template's limit on each step.
+	Approval   *templates.Rule `json:"approval,omitempty"`
+	Check      *templates.Rule `json:"check,omitempty"`
+	HealthyFor *templates.Rule `json:"healthy_for,omitempty"`
 }
 
 func (p *Platform) ToolingEnrollment() (ToolingReview, error) {
@@ -70,12 +76,17 @@ func (p *Platform) ToolingEnrollment() (ToolingReview, error) {
 				return ToolingReview{}, err
 			}
 			d := releaseDeployment{Pipeline: binding.Pipeline, Service: binding.Service}
-			for _, stage := range pipe.Stages {
+			for i, stage := range pipe.Stages {
 				alias := entry.Environments[stage.Target]
-				d.Stages = append(d.Stages, enrolledStage{
+				enrolled := enrolledStage{
 					Target: stage.Target, AccountAlias: alias, AccountID: p.Accounts[alias].ID,
 					Before: stage.Before, After: stage.After,
-				})
+				}
+				if pipe.Template != nil {
+					steps := pipe.Template.Stages[i]
+					enrolled.Approval, enrolled.Check, enrolled.HealthyFor = steps.Approval, steps.Check, steps.HealthyFor
+				}
+				d.Stages = append(d.Stages, enrolled)
 			}
 			deployments[operation] = d
 		}
