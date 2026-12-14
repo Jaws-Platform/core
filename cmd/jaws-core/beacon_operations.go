@@ -255,7 +255,7 @@ func writeBeaconOperation(out io.Writer, command string, input beaconOperationIn
 		return writeBeaconRelease(out, command, input, release, data)
 	}
 	if command == "retry" || input.pipeline != nil {
-		return errors.New("Beacon answered with an operation that is not a release")
+		return errNoRelease
 	}
 	var operation struct {
 		Project     string             `json:"project"`

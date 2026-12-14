@@ -104,6 +104,8 @@ func beaconApprove(args []string, in io.Reader, out, stderr io.Writer) (bool, er
 	return true, r.write(out)
 }
 
+var errNoRelease = errors.New("Beacon answered with an operation that is not a release")
+
 // releaseAnswer sends one request about a release and reads the release back.
 func releaseAnswer(method, path string, body []byte, project, id string) (*beaconRelease, error) {
 	status, data, err := beaconRequest(method, path, body)
@@ -118,7 +120,7 @@ func releaseAnswer(method, path string, body []byte, project, id string) (*beaco
 	case err != nil:
 		return nil, err
 	case r == nil:
-		return nil, errors.New("Beacon answered with an operation that is not a release")
+		return nil, errNoRelease
 	case r.OperationID != id:
 		return nil, errors.New("Beacon returned a different release")
 	}
@@ -151,7 +153,10 @@ func (r *beaconRelease) approval(now time.Time, valid time.Duration) (templates.
 
 // askFor shows what the approval would change, and asks.
 func (r *beaconRelease) askFor(out io.Writer, a templates.Approval) {
-	_ = r.write(out)
+	_ = r.table(out)
+	if r.Reason != "approval_required" {
+		fmt.Fprintf(out, "\n%s\n", r.reason())
+	}
 	fmt.Fprintf(out, "\n%s: %s\n%s-> %s\n", r.Stage, a.ReplacesImage, strings.Repeat(" ", max(0, len(r.Stage)-1)), a.Image)
 	for i, stage := range r.Stages {
 		if stage.Name != r.Stage {

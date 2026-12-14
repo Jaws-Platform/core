@@ -99,16 +99,20 @@ func (r *beaconRelease) current() *beaconReleaseStage {
 	return nil
 }
 
-// write shows the release as a table of stages and steps, the current step in
-// brackets, and says in words why it stands where it does.
-func (r *beaconRelease) write(out io.Writer) error {
+// table shows the release by stage and step, the current step in brackets.
+func (r *beaconRelease) table(out io.Writer) error {
 	fmt.Fprintf(out, "%s %s %s: %s\nimage %s\n\n", r.Project, r.Deployment, r.OperationID, r.Status, r.Digest)
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(table, "STAGE\tSTATE\tSTEPS")
 	for i := range r.Stages {
 		fmt.Fprintf(table, "%s\t%s\t%s\n", r.Stages[i].Name, r.state(i), strings.Join(r.steps(i), ", "))
 	}
-	if err := table.Flush(); err != nil {
+	return table.Flush()
+}
+
+// write shows the table, and says in words why the release stands where it does.
+func (r *beaconRelease) write(out io.Writer) error {
+	if err := r.table(out); err != nil {
 		return err
 	}
 	if words := r.explain(); words != "" {
@@ -203,7 +207,15 @@ var (
 	}
 )
 
+// explain adds what to do to the reason.
 func (r *beaconRelease) explain() string {
+	if words := r.reason(); r.Status != "waiting" || words == "" {
+		return words
+	}
+	return r.reason() + " Use jaws beacon approve."
+}
+
+func (r *beaconRelease) reason() string {
 	words := map[string]map[string]string{"waiting": releaseWaits, "held": releaseHolds, "failed": releaseCauses, "cancelled": releaseCauses, "running": releaseCauses}[r.Status][r.Reason]
 	restoring := r.Status == "running" && r.Step == "restore"
 	switch {
@@ -218,8 +230,6 @@ func (r *beaconRelease) explain() string {
 	}
 	words = fmt.Sprintf(words, r.Stage)
 	switch {
-	case r.Status == "waiting":
-		words += " Use jaws beacon approve."
 	case restoring:
 		words += " The stage goes back to what it ran before."
 	case r.Status == "failed" && r.current().WasStopped:

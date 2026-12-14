@@ -24,7 +24,7 @@ const beaconUsage = `Usage: jaws beacon <command> [options]
   gpu <approve|submit|lookup|status|events|cancel|resume|fetch> --project NAME [options]
   submit --project NAME --request-id ID --digest sha256:HEX
          [--source-repository URI --deployment NAME --policy-revision REVISION [--evidence-digest sha256:HEX] [--pipeline FILE]]
-  status --project NAME --operation-id ID [--json]
+  status --project NAME --operation-id ID [--json | --wait [--wait-for 45m] [--summary FILE]]
   cancel --project NAME --operation-id ID [--json]
   approve --project NAME --operation-id ID (--key-file FILE | --keychain NAME) [--expires-in 24h]
   retry  --project NAME --operation-id ID [--json]
@@ -66,6 +66,9 @@ func runBeacon(args []string, out, stderr io.Writer, describe func(context.Conte
 	if err == nil || errors.Is(err, flag.ErrHelp) {
 		return 0
 	}
+	if errors.Is(err, errReleaseNotCompleted) {
+		return 1
+	}
 	fmt.Fprintf(stderr, "beacon %s failed: %v\n", args[0], err)
 	return 2
 }
@@ -76,6 +79,9 @@ func beaconStatus(args []string, out, stderr io.Writer, describe func(context.Co
 	service := f.String("service-arn", "", "long ECS service ARN of the deployed Beacon")
 	project := f.String("project", "", "enrolled project of the operation")
 	operationID := f.String("operation-id", "", "Beacon operation ID or legacy release ID")
+	wait := f.Bool("wait", false, "follow a release until it ends or needs a person; exit 1 when it went wrong")
+	waitFor := f.Duration("wait-for", 45*time.Minute, "how long to follow it")
+	summary := f.String("summary", "", "Markdown file to append the result to")
 	asJSON := f.Bool("json", false, "print Beacon's answer about a release as JSON")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -94,6 +100,19 @@ func beaconStatus(args []string, out, stderr io.Writer, describe func(context.Co
 	if operationStatus {
 		if f.NArg() != 0 {
 			return errors.New("beacon status takes no positional arguments")
+		}
+		switch {
+		case !*wait && (*summary != "" || *waitFor != 45*time.Minute):
+			return errors.New("--wait-for and --summary need --wait")
+		case !*wait:
+		case *asJSON:
+			return errors.New("use --json or --wait")
+		case *waitFor <= 0:
+			return errors.New("--wait-for must be a positive duration")
+		case !beaconLabel.MatchString(*project) || !beaconOperationID.MatchString(*operationID):
+			return errors.New("--project and --operation-id must name one release")
+		default:
+			return waitForRelease(*project, *operationID, *waitFor, *summary, out)
 		}
 		return runBeaconOperation("status", beaconOperationInput{project: *project, operationID: *operationID, json: *asJSON}, out)
 	}

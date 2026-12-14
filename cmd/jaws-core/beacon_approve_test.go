@@ -68,7 +68,7 @@ func TestApproveShowsAndSigns(t *testing.T) {
 			t.Errorf("%q is not in\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "Nothing runs") {
+	if strings.Contains(out, "Nothing runs") || strings.Contains(out, "jaws beacon approve") {
 		t.Error(out)
 	}
 	if len(beacon.requests) != 2 {

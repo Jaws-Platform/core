@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The bodies in testdata/releases are answers of Beacon's own code.
@@ -246,5 +247,78 @@ func TestRetryAndCancelShowTheReleaseAfterwards(t *testing.T) {
 	newBeacon(t, map[string][]answer{"POST " + samplePath + "/retry": {{409, `{"error":"not_held"}`}}})
 	if _, stderr := beaconCLI(t, 2, "retry", "--project", "weather", "--operation-id", sampleRelease); !strings.Contains(stderr, "not_held") {
 		t.Error(stderr)
+	}
+}
+
+func waitFor(t *testing.T, code int, answers []answer, more ...string) (out, stderr string, asked int) {
+	t.Helper()
+	poll := releasePoll
+	releasePoll = time.Millisecond
+	t.Cleanup(func() { releasePoll = poll })
+	beacon := newBeacon(t, map[string][]answer{"GET " + samplePath: answers})
+	out, stderr = beaconCLI(t, code, append([]string{"status", "--project", "weather", "--operation-id", sampleRelease, "--wait"}, more...)...)
+	return out, stderr, len(beacon.requests)
+}
+
+func TestWaitEndsWhenTheReleaseDoes(t *testing.T) {
+	healthy, down := answer{200, sample(t, "healthy")}, answer{503, "no"}
+	for _, tc := range []struct {
+		last  string
+		code  int
+		words string
+	}{
+		{"completed", 0, ": completed\n"}, {"waiting", 0, "prod needs an approval."}, {"check-failed", 1, "The image's check failed in dev."}, {"target-down", 1, "Nothing runs in dev."},
+	} {
+		out, stderr, asked := waitFor(t, tc.code, []answer{healthy, healthy, down, down, healthy, {200, sample(t, tc.last)}})
+		if asked != 6 || stderr != "" || !strings.Contains(out, tc.words) || strings.Count(out, "prod: healthy\n") != 1 || strings.Count(out, "STAGE") != 1 {
+			t.Errorf("%s: asked %d times\n%s%s", tc.last, asked, out, stderr)
+		}
+	}
+	for _, status := range []string{"cancelled", "superseded"} {
+		body := strings.Replace(strings.Replace(sample(t, "check-failed"), `"status": "failed"`, `"status": "`+status+`"`, 1), `"check_failed"`, `"cancelled"`, 1)
+		if out, _, _ := waitFor(t, 1, []answer{{200, body}}); !strings.Contains(out, ": "+status+"\n") {
+			t.Error(out)
+		}
+	}
+	if _, stderr, asked := waitFor(t, 2, []answer{healthy, down}); asked != 4 || !strings.Contains(stderr, "HTTP 503") {
+		t.Errorf("asked %d times: %s", asked, stderr)
+	}
+}
+
+// The time that CI spends on a release says nothing about the release.
+func TestWaitThatRunsOutIsNoFailure(t *testing.T) {
+	out, _, asked := waitFor(t, 0, []answer{{200, sample(t, "healthy")}}, "--wait-for", "30ms")
+	if asked < 2 || !strings.Contains(out, "Still running after 30ms. Follow it with jaws beacon status.") {
+		t.Errorf("asked %d times\n%s", asked, out)
+	}
+}
+
+func TestWaitWritesASummary(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "summary.md")
+	write(t, file, "before\n")
+	waitFor(t, 1, []answer{{200, sample(t, "check-failed")}}, "--summary", file)
+	want := "before\n### Release of weather: failed\n\n| Stage | State | Steps |\n| --- | --- | --- |\n" +
+		"| dev | failed | deploy, check image, **restore** |\n| prod | pending | approval platform-owner, deploy, healthy for 5m |\n\n" +
+		"The image's check failed in dev. The stage runs what it ran before.\n\nImage `sha256:" + strings.Repeat("b", 64) + "`, release `" + sampleRelease + "`.\n"
+	if got := read(t, file); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestWaitArguments(t *testing.T) {
+	newBeacon(t, map[string][]answer{"GET " + samplePath: {{200, `{"project":"weather","operation_id":"` + sampleRelease + `","digest":"sha256:` + strings.Repeat("b", 64) + `","status":"admitted"}`}}})
+	ids := []string{"status", "--project", "weather", "--operation-id", sampleRelease}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{append(ids, "--wait"), "not a release"},
+		{append(ids, "--summary", "x"), "--wait-for and --summary need --wait"},
+		{append(ids, "--wait", "--json"), "--json"},
+		{append(ids, "--wait", "--wait-for", "0s"), "--wait-for"},
+	} {
+		if _, stderr := beaconCLI(t, 2, tc.args...); !strings.Contains(stderr, tc.want) {
+			t.Errorf("%q is not in %q", tc.want, stderr)
+		}
 	}
 }

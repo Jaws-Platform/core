@@ -28,6 +28,9 @@ inputs:
   evidence-digest:
     description: SHA-256 of a project-specific build evidence record
     required: false
+  pipeline:
+    description: Pipeline JSON from jaws core inputs. Submits it with the image, then follows the release until it ends or needs a person.
+    required: false
 outputs:
   image:
     description: Verified ECR image reference pinned by digest
@@ -77,9 +80,21 @@ runs:
         JAWS_CI_DIGEST: ${{ inputs.digest }}
         JAWS_CI_REQUEST_ID: ${{ inputs.request-id }}
         JAWS_CI_EVIDENCE: ${{ inputs.evidence-digest }}
+        JAWS_CI_PIPELINE: ${{ inputs.pipeline }}
       run: |
         args=(--tag="$JAWS_CI_TAG" --digest="$JAWS_CI_DIGEST")
         if [[ -n "$JAWS_CI_ARCHIVE" ]]; then args+=(--archive="$JAWS_CI_ARCHIVE"); fi
         if [[ -n "$JAWS_CI_REQUEST_ID" ]]; then args+=(--request-id="$JAWS_CI_REQUEST_ID"); fi
         if [[ -n "$JAWS_CI_EVIDENCE" ]]; then args+=(--evidence-digest="$JAWS_CI_EVIDENCE"); fi
+        if [[ -n "$JAWS_CI_PIPELINE" ]]; then args+=(--pipeline="$JAWS_CI_PIPELINE"); fi
         python3 "$GITHUB_ACTION_PATH/publish.py" "$JAWS_CI_MODE" "${args[@]}"
+    - name: Follow the release
+      if: inputs.pipeline != '' && inputs.mode != 'publish'
+      shell: bash
+      env:
+        AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+        AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
+        JAWS_CI_BINDING: ${{ inputs.binding }}
+        JAWS_CI_RELEASE: ${{ steps.publish.outputs.release_id }}
+      run: python3 "$GITHUB_ACTION_PATH/publish.py" follow --release-id="$JAWS_CI_RELEASE"
