@@ -24,7 +24,7 @@ It reads the [Beacon release](https://github.com/Jaws-Platform/beacon/releases) 
 2. Copies the two images into the repositories the installation already uses. It downloads each OCI archive from the release, verifies its size and checksum, uploads the blobs and tags the image with the release tag. Images that are already present are not downloaded.
 3. Compares each new image with the one it replaces. The platform must match, and so must the PostgreSQL major version, because a newer major cannot open the existing data directory.
 4. Registers a new revision of the service's task definition that differs only in the two images.
-5. Sets the service to zero tasks and waits for the task to stop. PostgreSQL must exit with status 0 and log `database system is shut down`.
+5. Sets the service to zero tasks and waits for the task to stop. PostgreSQL must exit with status 0 and log `database system is shut down` after its last start. The image also starts and stops a temporary server whenever a task starts, and that server's shutdown doesn't count.
 6. Clears the writer grant of the stopped task with a conditional delete. The grant bucket is versioned, so earlier grants remain in its history.
 7. Starts one task on the new revision and waits until both containers are healthy on the planned digests and the task holds the writer grant.
 
