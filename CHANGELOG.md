@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.41.0](https://github.com/Jaws-Platform/core/compare/v0.40.0...v0.41.0) (2026-12-16)
+
+
+### Features
+
+* **workflows:** publish standalone private images by verified digest ([#110](https://github.com/Jaws-Platform/core/issues/110)) ([344653e](https://github.com/Jaws-Platform/core/commit/344653e2c4a00e9ea15df7048c2b6fc8b9627396))
+
 ## [0.40.0](https://github.com/Jaws-Platform/core/compare/v0.39.0...v0.40.0) (2026-12-16)
 
 
