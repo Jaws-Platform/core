@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.40.0](https://github.com/Jaws-Platform/core/compare/v0.39.0...v0.40.0) (2026-12-16)
+
+
+### Features
+
+* **cli:** prepare isolated gpu installation packages ([#107](https://github.com/Jaws-Platform/core/issues/107)) ([af0a376](https://github.com/Jaws-Platform/core/commit/af0a3760d2752d609e5ff774b90c15605b7db000))
+
+
+### Bug Fixes
+
+* **cli:** require the beacon database's own clean shutdown before an upgrade ([#108](https://github.com/Jaws-Platform/core/issues/108)) ([700e2d0](https://github.com/Jaws-Platform/core/commit/700e2d0e1371a2dffdb79f633527d9c1db370f54))
+
 ## [0.39.0](https://github.com/Jaws-Platform/core/compare/v0.38.0...v0.39.0) (2026-12-14)
 
 
