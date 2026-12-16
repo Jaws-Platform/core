@@ -105,3 +105,41 @@ For an installation with existing projects or earlier trainer revisions, pass `-
 Without the option the compiler can check only the current candidate. The trusted issuer must obtain a complete inventory, including retained versions, before signing. These offline checks cannot establish what is actually installed in an account.
 
 The inventory check also protects retained data. The same project name cannot switch repositories. Dataset prefixes may overlap other read-only datasets subject to independent grants. Writes may never overlap datasets, other projects or a different storage purpose from an earlier revision. Assign distinct keys to the installation, spending and qualification issuers and to each signing principal. Review the [placement cases](../cmd/jaws-core/gpu_placement_test.go) before signing.
+
+## Stage a private installation
+
+An installation owner can build one service directory locally. The command never provisions infrastructure, contacts Beacon, creates approvals or enables dispatch. Keep the source files, site receipt and output outside source control and CI logs. Project operators continue to use the normal planning and approval commands.
+
+```sh
+JAWS_GPU_ROOT="$OWNER/root.pub" jaws core job install \
+  --source "$OWNER/incoming" --site-sha256 "$REVIEWED_SITE_SHA" \
+  --role guard --output "$OWNER/staged/guard"
+```
+
+Use an independently authenticated 32-byte Ed25519 public root and a separately reviewed SHA-256 of the exact site.json bytes, including whitespace. Use real owner-only directories, clean paths, single-link regular files and a new destination under an existing private parent. Use 0700 for directories and 0600 for inputs. The command validates the enrollment, placement, dataset, prices, principals and requested role, then atomically publishes the directory without replacement on Linux or macOS. Supply only the required inputs to each role's preparation process.
+
+The [site format](../internal/provider/gpuinstall/site.go) is private JSON. All digest fields use `sha256:` plus 64 lowercase hexadecimal digits. Every role needs `site.json` and the exact signed `enrollment` file.
+
+| Site fields | Operator input |
+| --- | --- |
+| Project, Account, Region, ToolingAccount | Signed project, 12-digit workload account and region, plus a distinct Tooling account |
+| EnrollmentSHA, Origin, CertificateSHA, AuthoritySHA | Exact enrollment digest, HTTPS Beacon origin, digest of Worker PEM certificate file and server CA PEM file |
+| WorkerImage, GuardSHA, TransferSHA, CheckerSHA | Approved immutable image manifest and separate executable digests. Independently verify delivered bytes and architecture at each destination. |
+| Observer, Controls | Base64 encoded Ed25519 public key of the independent observer and reviewed host controls digest |
+| WorkloadRole, AuditRole | Separate executor and audit role names, distinct from pull, training and restore roles |
+| JournalBucket, MeasurementBucket, PermitBucket | Tooling journal and telemetry stores, workload permit store. This installation uses the signed workload bucket for dataset and outputs in separate prefixes. |
+| Functions | Object mapping worker, verifier, inspector and watchdog to distinct numbered Lambda ARNs. Only watchdog runs in the workload account. |
+| Queues | Each signed queue name maps to Repository, PullRole, GuardChannel set to isolated-host-v1 and Pools. Each pool key is its full compute environment ARN. Values specify launch template ID, numeric Version as a string, Runtime and integer DiskGiB. |
+
+| Role | Additional source files | Delivery |
+| --- | --- | --- |
+| worker | ca, certificate, key in PEM | Only this role receives the mTLS private key. Verify its leaf fingerprint maps to the project's Worker in Beacon. |
+| verifier | verifier.seed | 32 raw bytes corresponding to the enrolled proof public key |
+| observer | observer.seed | 32 raw bytes corresponding to the distinct site observer key. Provide the trusted sample separately under /run/jaws-observer/sample.json. |
+| inspector | checker | Pinned Linux checker executable for the enrolled trainer |
+| watchdog | None | Independent workload stop and scan service |
+| guard | None | Send PackageSHA from the receipt to the protected host bootstrap through a separate trusted channel. |
+
+Mount each output read-only at /mnt/jaws in its own security boundary, owned by its service identity. Never mount the parent. For Lambda use the receipt's Function, WorkerImage, Mode and Config to verify the numbered function, image digest, JAWS_WORKER_MODE and JAWS_GPU_CONFIG. Set PROJECT and AWS_REGION from the approved site. Keep invocation disabled until independent verification. The receipt carries no credentials and Dispatchable stays false.
+
+Rehearse with disposable keys, no outbound network and closed admission. Check actual certificate mappings, immutable package delivery, role boundaries, host controls, retention and kill paths before private use. Each activation, restore qualification and campaign still requires its own authorization. Rotate by staging fresh directories and draining the old installation. Keep the old read, audit and cancellation paths until settlement.
