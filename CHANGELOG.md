@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.41.1](https://github.com/Jaws-Platform/core/compare/v0.41.0...v0.41.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **cli:** wait longer for beacon and repeat a submission once ([#112](https://github.com/Jaws-Platform/core/issues/112)) ([95520cd](https://github.com/Jaws-Platform/core/commit/95520cd43988b4dfb980ca7c615988e2cc5739e2))
+
 ## [0.41.0](https://github.com/Jaws-Platform/core/compare/v0.40.0...v0.41.0) (2026-12-16)
 
 
