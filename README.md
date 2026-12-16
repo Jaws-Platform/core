@@ -114,6 +114,8 @@ Core reads the example HCL, artifact and inventory. It reports `add` for `assets
 
 ## Publish a container image from CI
 
+For [standalone private images](docs/image-repositories.md#publish-a-standalone-private-image), use the action's `artifact` mode with a `publish-image` job. It returns the verified digest and leaves execution to a separately authorized job.
+
 Use the [JAWS publishing action](docs/ci-image-publishing.md) to publish an existing OCI archive into an enrolled ECR repository and submit the verified digest to Beacon. It works with your own build steps and uses the platform’s short-lived publisher credentials. A project whose service pipeline delegates `dockerfile` and `smoke_test` can instead call the [container release workflow](docs/container-release.md), which builds, smoke tests and publishes for it.
 
 ### Develop from source

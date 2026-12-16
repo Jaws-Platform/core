@@ -127,3 +127,42 @@ steps:
 - An interrupted apply keeps its reservation. Apply the same plan again to finish it.
 - Core does not adopt a repository that already exists. If the name is taken in the account, apply fails and holds the slot until the name is free.
 - The publish role can push and cannot delete images or change a repository.
+
+## Publish a standalone private image
+
+A project can release an artifact without updating a service. Request a private repository and a `publish-image` job as above. Provision the repository before its publisher. Keep both complete binding files in the protected configuration. Combine them into one Actions environment variable, `JAWS_IMAGE_BINDING`, using the following command on the owner side.
+
+```sh
+jq -n --slurpfile repo repository-binding.json --slurpfile role publisher-binding.json \
+  '{repository:$repo[0], publisher:$role[0]}'
+```
+
+The publisher job runs in the enrolled GitHub environment with `contents: read` and `id-token: write`. Use a reviewed action revision, a trusted OCI archive and its expected single-platform manifest digest. In a project with a name prefix, `resource` remains the logical label. Core's repository binding supplies the physical URL. The following example assumes the owner offered a private repository called `gateway-builds` to the `publish` job.
+
+```yaml
+- name: Publish the checked archive
+  id: image
+  uses: Jaws-Platform/core/.github/actions/publish-image@REVIEWED_CORE_COMMIT
+  with:
+    mode: artifact
+    binding: ${{ vars.JAWS_IMAGE_BINDING }}
+    project: gateway
+    job: publish
+    resource: gateway-builds
+    platform: linux/amd64
+    archive: ${{ runner.temp }}/image.oci.tar
+    archive-sha256: ${{ needs.build.outputs.archive }}
+    digest: ${{ needs.build.outputs.digest }}
+    tag: ${{ github.event.release.tag_name }}
+    alias: sha-${{ github.sha }}
+```
+
+The action checks both bindings, the GitHub repository identity and the assumed role. AWS verifies the protected environment subject. Protect the ref and restrict changes to the bindings and workflow. Only a private repository managed by Core with immutable tags is supported. The standalone role can read the manifest with `BatchGetImage`. It cannot inspect or change repository policy. Verify immutability and retention independently during installation and monitor for drift.
+
+Pass the lowercase 64-character SHA-256 of the complete tar as `archive-sha256` from the trusted build. The action takes a private copy, verifies the checksum and uses that copy for inspection and upload. Allow scratch space for the copy and Skopeo extraction. Supply a regular file on a protected runner.
+
+The optional `alias` names a second distinct immutable tag. Core checks both before writing either and confirms both digests before returning success. ECR cannot commit two tags atomically. On interruption, retry the same pair with the original retained bytes. Only missing tags will be copied. Stop for review on a conflict, including a race during publication.
+
+A build must supply a single OCI image manifest, for linux/amd64 or linux/arm64. Keep image indexes and attestations separate. The helper checks the referenced config bytes and target platform, copies with digest preservation and checks the exact registry, repository, tag, digest and returned manifest bytes. Only an explicit missing image for that tag permits a copy. A repeated identical request reuses the image. A conflict or ambiguous read fails. Retry a lost response with the original archive and digest.
+
+`steps.image.outputs.image` is the pinned repository URL and `steps.image.outputs.digest` is its manifest digest. There is no release ID or Beacon submission. A consumer still needs its own approved operation. Keep old digests available while any dependent operation can resume. Omitting `keep_images` avoids automatic count-based expiration.

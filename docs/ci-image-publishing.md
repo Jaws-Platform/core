@@ -60,3 +60,5 @@ python3 .github/actions/publish-image/publish.py publish-submit \
 ```
 
 A paused Beacon can accept a submission and return a durable operation ID with `dispatch_paused`. The image publishing path and target dispatch are qualified separately. An admission receipt does not authorize an image copy or production deployment.
+
+For a project that publishes an artifact without a service, use [standalone private image publication](image-repositories.md#publish-a-standalone-private-image). Its explicit `artifact` mode takes the two image bindings, excludes service inputs and makes no Beacon requests. The default service workflow and its separate `publish` and `submit` modes still require their original service binding.

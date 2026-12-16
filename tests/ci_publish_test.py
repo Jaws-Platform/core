@@ -1,6 +1,8 @@
 import argparse
 import hashlib
 import importlib.util
+import json
+import tempfile
 from pathlib import Path
 import subprocess
 import unittest
@@ -136,6 +138,148 @@ class PublishTest(unittest.TestCase):
             self.assertEqual(calls, [(["jaws", "beacon", "status", "--project", "weather", "--operation-id",
                                        "10000000-0000-4000-8000-000000000001", "--wait", "--summary", "/tmp/summary"],
                                       self.target["beacon_url"])])
+
+
+class ArtifactTest(unittest.TestCase):
+    def setUp(self):
+        self.host = "111111111111.dkr.ecr.us-east-1.amazonaws.com"
+        self.repo = dict(kind="image-repository", name="builds", project="weather",
+                         arn="arn:aws:ecr:us-east-1:111111111111:repository/dev-builds",
+                         registry=self.host, uri=self.host + "/dev-builds")
+        self.publisher = dict(kind="image-publisher", name="push", project="weather",
+                              arn="arn:aws:iam::111111111111:role/jaws-publish-weather-push",
+                              github_subject="repo:org@12/weather@34:environment:publish")
+        self.doc = dict(repository=self.repo, publisher=self.publisher)
+        self.scope = ("weather", "push", "builds", "linux/amd64")
+        env = dict(GITHUB_ACTIONS="true", GITHUB_REPOSITORY="org/weather",
+                   GITHUB_REPOSITORY_OWNER_ID="12", GITHUB_REPOSITORY_ID="34")
+        context = patch.dict(publish_image.os.environ, env)
+        context.start()
+        self.addCleanup(context.stop)
+        self.target = publish_image.artifact_binding(self.doc, *self.scope)
+        self.raw = '{"schemaVersion":2}'
+        self.pin = publish_image.manifest_digest(self.raw.encode())
+
+    def test_scoped_to_both_owner_outputs(self):
+        self.assertEqual(self.target["name"], "dev-builds")
+        for key, field, value in [
+            ("repository", "kind", "image-publisher"), ("repository", "registry", "public.ecr.aws"),
+            ("repository", "uri", self.host + "/other"), ("repository", "name", "foreign"),
+            ("publisher", "project", "other"), ("publisher", "name", "release"),
+            ("publisher", "arn", self.publisher["arn"].replace("111111111111", "222222222222")),
+            ("publisher", "github_subject", "repo:org@12/weather@99:environment:publish"),
+            ("publisher", "github_subject", "repo:org/weather:environment:*"),
+            ("publisher", "github_subject", "repo:org@12/weather:environment:publish"),
+        ]:
+            doc = {**self.doc, key: {**self.doc[key], field: value}}
+            with self.subTest(field=field), self.assertRaises(publish_image.PublishError):
+                publish_image.artifact_binding(doc, *self.scope)
+        with self.assertRaises(publish_image.PublishError):
+            publish_image.binding(self.doc)
+        with self.assertRaises(publish_image.PublishError):
+            publish_image.distinct_fields([("publisher", {}), ("publisher", self.publisher)])
+
+    def test_physical_name_must_match_the_resource(self):
+        wrong = dict(self.repo, uri=self.host + "/other", arn=self.repo["arn"].replace("dev-builds", "other"))
+        with self.assertRaises(publish_image.PublishError):
+            publish_image.artifact_binding(dict(self.doc, repository=wrong), *self.scope)
+
+    def test_conflict_precedes_login_and_partial_retry_copies_only_missing_tag(self):
+        def run(observed, copies, error=False):
+            with patch.object(publish_image, "verify_platform"), patch.object(
+                publish_image, "invoke", return_value=self.raw.encode()
+            ) as invoke, patch.object(publish_image, "observed_digest", side_effect=observed):
+                def push():
+                    publish_image.publish(self.target, "v1", self.pin, SCRIPT, alias="source",
+                                          checksum=hashlib.sha256(SCRIPT.read_bytes()).hexdigest())
+                if error:
+                    with self.assertRaises(publish_image.PublishError):
+                        push()
+                else:
+                    push()
+                commands = [call.args[0] for call in invoke.call_args_list]
+                self.assertEqual([c[-1].split(":")[-1] for c in commands if "copy" in c], copies)
+                self.assertEqual(any("login" in c for c in commands), bool(copies))
+
+        foreign = "sha256:" + "b" * 64
+        run([None, foreign], [], True)
+        run([self.pin, self.pin], [])
+        run([self.pin, None, self.pin, self.pin, self.pin], ["source"])
+        run([None, self.pin, self.pin, self.pin, foreign], ["v1"], True)
+        run([None, None, foreign], ["v1"], True)
+
+    def test_archive_snapshot_resists_path_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "input"
+            archive.write_bytes(b"first")
+            expected = hashlib.sha256(b"first").hexdigest()
+            frozen = publish_image.snapshot(archive, tmp, expected)
+            archive.write_bytes(b"second")
+            self.assertEqual(frozen.read_bytes(), b"first")
+            link = Path(tmp) / "link"
+            link.symlink_to(archive)
+            with self.assertRaises(OSError):
+                publish_image.snapshot(link, tmp, expected)
+            with tempfile.TemporaryDirectory() as other, self.assertRaises(publish_image.PublishError):
+                publish_image.snapshot(archive, other, expected)
+
+    def test_exact_tag_and_manifest_readback(self):
+        result = dict(imageId=dict(imageTag="v1", imageDigest=self.pin),
+                      imageManifest=self.raw, registryId="111111111111", repositoryName="dev-builds")
+        with patch.object(publish_image, "aws", return_value=dict(images=[result], failures=[])) as call:
+            self.assertEqual(publish_image.observed_digest(self.target, "v1"), self.pin)
+            call.assert_called_once_with(self.target, "ecr", "batch-get-image", "--registry-id", "111111111111",
+                                         "--repository-name", "dev-builds", "--image-ids", "imageTag=v1")
+            for key in ("imageManifest", "registryId", "repositoryName"):
+                with self.subTest(key=key), self.assertRaises(publish_image.PublishError):
+                    call.return_value = dict(images=[dict(result, **{key:"different"})], failures=[])
+                    publish_image.observed_digest(self.target, "v1")
+
+    def test_only_explicit_missing_tag_permits_a_copy(self):
+        for code, tag in (("AccessDenied", "v1"), ("ImageNotFound", "v2"), ("ImageNotFound", "v1")):
+            response = dict(images=[], failures=[dict(failureCode=code, imageId=dict(imageTag=tag))])
+            with patch.object(publish_image, "aws", return_value=response):
+                if code == "ImageNotFound" and tag == "v1":
+                    self.assertIsNone(publish_image.artifact_digest(self.target, "v1"))
+                else:
+                    with self.assertRaises(publish_image.PublishError):
+                        publish_image.artifact_digest(self.target, "v1")
+
+    def test_no_service_permissions_or_submission(self):
+        args = ["publish.py", "artifact", "--project", "weather", "--job", "push", "--resource", "builds",
+                "--platform", "linux/amd64", "--tag", "v1", "--digest", self.pin, "--archive", str(SCRIPT),
+                "--archive-sha256", "b" * 64]
+        session = dict(Account="111111111111", Arn="arn:aws:sts::111111111111:assumed-role/jaws-publish-weather-push/run")
+        with patch.object(publish_image.sys, "argv", args), patch.dict(
+            publish_image.os.environ, JAWS_CI_BINDING=json.dumps(self.doc)
+        ), patch.object(publish_image, "aws", return_value=session) as aws, patch.object(
+            publish_image, "publish"
+        ) as push, patch.object(publish_image, "submit") as submit, patch.object(publish_image, "output") as output:
+            publish_image.main()
+            aws.assert_called_once_with(self.target, "sts", "get-caller-identity")
+            push.assert_called_once_with(self.target, "v1", self.pin, SCRIPT, checksum="b" * 64, alias=None)
+            submit.assert_not_called()
+            output.assert_called_once_with(dict(image=self.repo["uri"] + "@" + self.pin, digest=self.pin))
+
+    def test_platform_must_match_the_hashed_config(self):
+        raw = json.dumps(dict(os="linux", architecture="amd64",
+                              rootfs=dict(type="layers", diff_ids=[self.pin]))).encode()
+        layer = dict(mediaType="application/vnd.oci.image.layer.v1.tar", digest=self.pin, size=12)
+        doc = dict(schemaVersion=2, mediaType="application/vnd.oci.image.manifest.v1+json",
+                   config=dict(mediaType="application/vnd.oci.image.config.v1+json", size=len(raw),
+                               digest=publish_image.manifest_digest(raw)), layers=[layer])
+        with patch.object(publish_image, "invoke", return_value=raw):
+            publish_image.verify_platform([], "oci", json.dumps(doc), "linux/amd64")
+            with self.assertRaises(publish_image.PublishError):
+                publish_image.verify_platform([], "oci", json.dumps(doc), "linux/arm64")
+            for patch_layer in (dict(size=0), dict(urls=["https://example.invalid"]),
+                                dict(mediaType="foreign"), dict(digest="invalid")):
+                with self.subTest(change=patch_layer), self.assertRaises(publish_image.PublishError):
+                    changed = dict(doc, layers=[dict(layer, **patch_layer)])
+                    publish_image.verify_platform([], "oci", json.dumps(changed), "linux/amd64")
+            doc["config"]["digest"] = self.pin
+            with self.assertRaises(publish_image.PublishError):
+                publish_image.verify_platform([], "oci", json.dumps(doc), "linux/amd64")
 
 
 if __name__ == "__main__":

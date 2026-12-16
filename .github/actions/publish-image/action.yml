@@ -1,5 +1,5 @@
 name: Publish a JAWS container image
-description: Publish an OCI archive by digest and submit the enrolled release to JAWS Beacon.
+description: Publish a private OCI image by digest with optional service submission to Beacon.
 inputs:
   binding:
     description: JSON from owner-reviewed CI enrollment
@@ -7,14 +7,29 @@ inputs:
   project:
     description: Project the declaration names. Refuses a binding for another project.
     required: false
+  job:
+    description: Standalone publish-image job name. Required in artifact mode.
+    required: false
+  resource:
+    description: Private image resource label. Required in artifact mode.
+    required: false
+  platform:
+    description: Single image platform (linux/amd64 or linux/arm64). Required in artifact mode.
+    required: false
   deployment:
     description: Deployment being released. Refuses a binding for another deployment.
     required: false
   mode:
-    description: publish-submit, publish, or submit
+    description: publish-submit, publish, submit, or artifact (no Beacon)
     default: publish-submit
   archive:
     description: Path to the built OCI archive on the runner
+    required: false
+  archive-sha256:
+    description: SHA-256 hex of the complete archive. Required in artifact mode.
+    required: false
+  alias:
+    description: Optional second immutable tag in artifact mode
     required: false
   tag:
     description: Stable immutable ECR tag for this build intent
@@ -49,13 +64,42 @@ runs:
       shell: bash
       env:
         JAWS_CI_BINDING: ${{ inputs.binding }}
+        JAWS_CI_JOB: ${{ inputs.job }}
+        JAWS_CI_RESOURCE: ${{ inputs.resource }}
+        JAWS_CI_PLATFORM: ${{ inputs.platform }}
+        JAWS_CI_MODE: ${{ inputs.mode }}
         JAWS_CI_PROJECT: ${{ inputs.project }}
         JAWS_CI_DEPLOYMENT: ${{ inputs.deployment }}
+        JAWS_CI_CHECKSUM: ${{ inputs.archive-sha256 }}
+        JAWS_CI_ALIAS: ${{ inputs.alias }}
+        JAWS_CI_ARCHIVE: ${{ inputs.archive }}
+        JAWS_CI_TAG: ${{ inputs.tag }}
+        JAWS_CI_DIGEST: ${{ inputs.digest }}
+        JAWS_CI_REQUEST_ID: ${{ inputs.request-id }}
+        JAWS_CI_EVIDENCE: ${{ inputs.evidence-digest }}
+        JAWS_CI_PIPELINE: ${{ inputs.pipeline }}
       run: |
+        case "$JAWS_CI_MODE" in
+          artifact) operation=artifact-binding ;;
+          publish|submit|publish-submit) operation=binding ;;
+          *) exit 1 ;;
+        esac
         args=()
+        if [[ "$operation" == artifact-binding ]]; then
+          args+=(--tag="$JAWS_CI_TAG" --digest="$JAWS_CI_DIGEST")
+          if [[ -n "$JAWS_CI_ARCHIVE" ]]; then args+=(--archive="$JAWS_CI_ARCHIVE"); fi
+          if [[ -n "$JAWS_CI_REQUEST_ID" ]]; then args+=(--request-id="$JAWS_CI_REQUEST_ID"); fi
+          if [[ -n "$JAWS_CI_EVIDENCE" ]]; then args+=(--evidence-digest="$JAWS_CI_EVIDENCE"); fi
+          if [[ -n "$JAWS_CI_PIPELINE" ]]; then args+=(--pipeline="$JAWS_CI_PIPELINE"); fi
+        fi
+        if [[ -n "$JAWS_CI_JOB" ]]; then args+=(--job="$JAWS_CI_JOB"); fi
+        if [[ -n "$JAWS_CI_RESOURCE" ]]; then args+=(--resource="$JAWS_CI_RESOURCE"); fi
+        if [[ -n "$JAWS_CI_PLATFORM" ]]; then args+=(--platform="$JAWS_CI_PLATFORM"); fi
+        if [[ -n "$JAWS_CI_CHECKSUM" ]]; then args+=(--archive-sha256="$JAWS_CI_CHECKSUM"); fi
+        if [[ -n "$JAWS_CI_ALIAS" ]]; then args+=(--alias="$JAWS_CI_ALIAS"); fi
         if [[ -n "$JAWS_CI_PROJECT" ]]; then args+=(--project="$JAWS_CI_PROJECT"); fi
         if [[ -n "$JAWS_CI_DEPLOYMENT" ]]; then args+=(--deployment="$JAWS_CI_DEPLOYMENT"); fi
-        python3 "$GITHUB_ACTION_PATH/publish.py" binding "${args[@]}"
+        python3 -I "$GITHUB_ACTION_PATH/publish.py" "$operation" "${args[@]}"
     - name: Get short-lived publisher credentials
       id: aws
       uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
@@ -74,7 +118,14 @@ runs:
         AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
         AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
         JAWS_CI_BINDING: ${{ inputs.binding }}
+        JAWS_CI_JOB: ${{ inputs.job }}
+        JAWS_CI_RESOURCE: ${{ inputs.resource }}
+        JAWS_CI_PLATFORM: ${{ inputs.platform }}
         JAWS_CI_MODE: ${{ inputs.mode }}
+        JAWS_CI_PROJECT: ${{ inputs.project }}
+        JAWS_CI_DEPLOYMENT: ${{ inputs.deployment }}
+        JAWS_CI_CHECKSUM: ${{ inputs.archive-sha256 }}
+        JAWS_CI_ALIAS: ${{ inputs.alias }}
         JAWS_CI_ARCHIVE: ${{ inputs.archive }}
         JAWS_CI_TAG: ${{ inputs.tag }}
         JAWS_CI_DIGEST: ${{ inputs.digest }}
@@ -83,13 +134,20 @@ runs:
         JAWS_CI_PIPELINE: ${{ inputs.pipeline }}
       run: |
         args=(--tag="$JAWS_CI_TAG" --digest="$JAWS_CI_DIGEST")
+        if [[ -n "$JAWS_CI_CHECKSUM" ]]; then args+=(--archive-sha256="$JAWS_CI_CHECKSUM"); fi
+        if [[ -n "$JAWS_CI_ALIAS" ]]; then args+=(--alias="$JAWS_CI_ALIAS"); fi
+        if [[ -n "$JAWS_CI_PROJECT" ]]; then args+=(--project="$JAWS_CI_PROJECT"); fi
+        if [[ -n "$JAWS_CI_DEPLOYMENT" ]]; then args+=(--deployment="$JAWS_CI_DEPLOYMENT"); fi
+        if [[ "$JAWS_CI_MODE" == artifact ]]; then
+          args+=(--job="$JAWS_CI_JOB" --resource="$JAWS_CI_RESOURCE" --platform="$JAWS_CI_PLATFORM")
+        fi
         if [[ -n "$JAWS_CI_ARCHIVE" ]]; then args+=(--archive="$JAWS_CI_ARCHIVE"); fi
         if [[ -n "$JAWS_CI_REQUEST_ID" ]]; then args+=(--request-id="$JAWS_CI_REQUEST_ID"); fi
         if [[ -n "$JAWS_CI_EVIDENCE" ]]; then args+=(--evidence-digest="$JAWS_CI_EVIDENCE"); fi
         if [[ -n "$JAWS_CI_PIPELINE" ]]; then args+=(--pipeline="$JAWS_CI_PIPELINE"); fi
-        python3 "$GITHUB_ACTION_PATH/publish.py" "$JAWS_CI_MODE" "${args[@]}"
+        python3 -I "$GITHUB_ACTION_PATH/publish.py" "$JAWS_CI_MODE" "${args[@]}"
     - name: Follow the release
-      if: inputs.pipeline != '' && inputs.mode != 'publish'
+      if: inputs.pipeline != '' && (inputs.mode == 'publish-submit' || inputs.mode == 'submit')
       shell: bash
       env:
         AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
@@ -97,4 +155,4 @@ runs:
         AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
         JAWS_CI_BINDING: ${{ inputs.binding }}
         JAWS_CI_RELEASE: ${{ steps.publish.outputs.release_id }}
-      run: python3 "$GITHUB_ACTION_PATH/publish.py" follow --release-id="$JAWS_CI_RELEASE"
+      run: python3 -I "$GITHUB_ACTION_PATH/publish.py" follow --release-id="$JAWS_CI_RELEASE"
