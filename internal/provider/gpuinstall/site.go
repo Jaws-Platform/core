@@ -7,20 +7,18 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	api "github.com/Jaws-Platform/contract/gpu"
-	"golang.org/x/sys/unix"
 )
 
 const mount = "/mnt/jaws/"
@@ -69,7 +67,10 @@ func (s Site) validate(e api.Enrollment, root []byte, now int64) error {
 	if _, err := p.Resolve(api.Selection{Job: b.Qualify}, nil, now); err != nil {
 		return fmt.Errorf("%w: qualification limits", invalid)
 	}
-	if !p.Manifest.Valid(p.Dataset.Dataset+"/") || p.Manifest.SHA256 != api.Hash(p.Dataset) || api.Inventory(p.Dataset.Members, b.Trainer.Inputs, p.Dataset.Dataset+"/") != nil {
+	if CompatiblePlacements([]api.Policy{p}) != nil {
+		return fmt.Errorf("%w: conflicting placements", invalid)
+	}
+	if !validSnapshot(p) {
 		return fmt.Errorf("%w: dataset", invalid)
 	}
 	u, err := url.Parse(s.Origin)
@@ -122,14 +123,14 @@ func (s Site) validate(e api.Enrollment, root []byte, now int64) error {
 		}
 		identities[prefix+name] = true
 	}
-	if len(p.Profiles) == 0 || s.WorkloadRole == s.AuditRole || !api.Label.MatchString(s.WorkloadRole) || !api.Label.MatchString(s.AuditRole) {
+	if len(p.Profiles) == 0 || strings.EqualFold(s.WorkloadRole, s.AuditRole) || !api.Label.MatchString(s.WorkloadRole) || !api.Label.MatchString(s.AuditRole) {
 		return fmt.Errorf("%w: roles", invalid)
 	}
-	roles := map[string]bool{s.WorkloadRole: true, s.AuditRole: true}
+	roles := map[string]bool{strings.ToLower(s.WorkloadRole): true, strings.ToLower(s.AuditRole): true}
 	profiles := []api.Profile{p.TestProfile}
 	for name, a := range p.Profiles {
 		price := p.Prices[name]
-		if a.Name != name || a.Definition == p.TestProfile.Definition || a.Role == p.TestProfile.Role || !trainingLimits(a, price, now) {
+		if a.Name != name || a.Definition == p.TestProfile.Definition || strings.EqualFold(a.Role, p.TestProfile.Role) || !trainingLimits(a, price, now) {
 			return fmt.Errorf("%w: profile price or identity", invalid)
 		}
 		profiles = append(profiles, a)
@@ -137,18 +138,18 @@ func (s Site) validate(e api.Enrollment, root []byte, now int64) error {
 	used := map[string]bool{}
 	pools := map[string]string{}
 	for _, a := range profiles {
-		if roles[a.Role] || !api.Label.MatchString(a.Role) || a.NativeAttempts != 1 || a.GPUs != 1 || a.Image != b.Trainer.Image ||
+		if roles[strings.ToLower(a.Role)] || !api.Label.MatchString(a.Role) || a.NativeAttempts != 1 || a.GPUs != 1 || a.Image != b.Trainer.Image ||
 			a.Runtime != b.Trainer.Runtime || a.DiskGiB <= 0 || len(a.Environments) == 0 {
 			return fmt.Errorf("%w: profile", invalid)
 		}
 		q, ok := s.Queues[a.Queue]
 		if !ok || !api.Label.MatchString(a.Queue) || q.GuardChannel != "isolated-host-v1" || !api.Path(q.Repository) ||
-			!api.Label.MatchString(q.PullRole) || roles[q.PullRole] || len(q.Pools) != len(a.Environments) {
+			!api.Label.MatchString(q.PullRole) || roles[strings.ToLower(q.PullRole)] || len(q.Pools) != len(a.Environments) {
 			return fmt.Errorf("%w: queue", invalid)
 		}
 		used[a.Queue] = true
 		for _, other := range profiles {
-			if q.PullRole == other.Role {
+			if strings.EqualFold(q.PullRole, other.Role) {
 				return fmt.Errorf("%w: pull role", invalid)
 			}
 		}
@@ -173,6 +174,16 @@ func (s Site) validate(e api.Enrollment, root []byte, now int64) error {
 		return fmt.Errorf("%w: queue inventory", invalid)
 	}
 	return nil
+}
+
+// Qualification alone does not exercise the training snapshot. Enforce
+// the same inventory and manifest invariants as the training resolver.
+func validSnapshot(p api.Policy) bool {
+	d := p.Dataset
+	prefix := d.Dataset + "/"
+	return d.ID != "" && d.Split == "train" && d.Rows > 0 && d.Producer != "" && hash.MatchString(d.Audit) &&
+		p.Manifest.Role == "data-manifest" && p.Manifest.Valid(prefix) && p.Manifest.SHA256 == api.Hash(d) &&
+		p.Manifest.Bytes == int64(len(api.Bytes(d))) && api.Inventory(d.Members, p.Binding.Trainer.Inputs, prefix) == nil
 }
 
 // Check unselected profiles as well. Only the signed qualification
@@ -202,32 +213,39 @@ func trainingLimits(a api.Profile, r api.Price, now int64) bool {
 	return max(api.Cost(a.Compute, r.Hourly), api.Cost((a.Wall+r.Drain)*r.Hosts, r.Conservative)) <= r.Allowance
 }
 
-func private(info os.FileInfo) bool {
-	if info == nil || info.Mode().Perm()&0077 != 0 {
-		return false
+// tls.X509KeyPair and CertPool accept the first usable material even
+// when other credentials have been concatenated to the same file. Never
+// copy extra keys or hidden payloads into the Worker directory.
+func rolePEM(data []byte, key, authority bool) bool {
+	count := 0
+	for rest := bytes.TrimSpace(data); len(rest) > 0; {
+		if !bytes.HasPrefix(rest, []byte("-----BEGIN ")) {
+			return false
+		}
+		block, next := pem.Decode(rest)
+		if block == nil || len(block.Headers) != 0 || bytes.Count(rest[:len(rest)-len(next)], []byte("-----BEGIN ")) != 1 {
+			return false
+		}
+		count++
+		if key {
+			if count != 1 || (block.Type != "PRIVATE KEY" && block.Type != "RSA PRIVATE KEY" && block.Type != "EC PRIVATE KEY") {
+				return false
+			}
+		} else {
+			if block.Type != "CERTIFICATE" {
+				return false
+			}
+			cert, err := x509.ParseCertificate(block.Bytes)
+			if err != nil || ((authority || count > 1) && !cert.IsCA) {
+				return false
+			}
+		}
+		rest = bytes.TrimSpace(next)
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	return ok && int(st.Uid) == os.Geteuid() && (info.IsDir() || st.Nlink == 1)
+	return count > 0
 }
 
-func read(dir, name string, max int64) ([]byte, error) {
-	f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, invalid
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || !private(info) || info.Size() < 1 || info.Size() > max {
-		return nil, invalid
-	}
-	data, err := io.ReadAll(io.LimitReader(f, max+1))
-	if err != nil || int64(len(data)) != info.Size() {
-		return nil, invalid
-	}
-	return data, nil
-}
-
-func (s Site) files(source, role string, root, enrollment []byte, e api.Enrollment) (map[string][]byte, error) {
+func (s Site) files(source *os.File, role string, root, enrollment []byte, e api.Enrollment) (map[string][]byte, error) {
 	files := map[string][]byte{}
 	b := e.Policy.Binding
 	base := map[string]any{"Project": b.Project,
@@ -252,15 +270,15 @@ func (s Site) files(source, role string, root, enrollment []byte, e api.Enrollme
 	switch role {
 	case "worker":
 		ca, err := read(source, "ca", 1<<20)
-		if err != nil || api.Sum(ca) != s.AuthoritySHA || !x509.NewCertPool().AppendCertsFromPEM(ca) {
+		if err != nil || api.Sum(ca) != s.AuthoritySHA || !rolePEM(ca, false, true) {
 			return nil, invalid
 		}
 		cert, err := read(source, "certificate", 1<<20)
-		if err != nil || api.Sum(cert) != s.CertificateSHA {
+		if err != nil || api.Sum(cert) != s.CertificateSHA || !rolePEM(cert, false, false) {
 			return nil, invalid
 		}
 		key, err := read(source, "key", 1<<20)
-		if err != nil {
+		if err != nil || !rolePEM(key, true, false) {
 			return nil, invalid
 		}
 		pair, err := tls.X509KeyPair(cert, key)
@@ -346,16 +364,17 @@ func Prepare(source, expected, role, dest string, root []byte) (Report, error) {
 	if source != filepath.Clean(source) || dest != filepath.Clean(dest) || dest == "." || dest == ".." {
 		return zero, fmt.Errorf("%w: unclean path", invalid)
 	}
-	info, err := os.Lstat(source)
-	if err != nil || !info.IsDir() || !private(info) {
+	src, err := privateDir(source)
+	if err != nil {
 		return zero, fmt.Errorf("%w: source directory", invalid)
 	}
-	raw, err := read(source, "site.json", 1<<20)
+	defer src.Close()
+	raw, err := read(src, "site.json", 1<<20)
 	var s Site
 	if err != nil || api.Sum(raw) != expected || api.Decode(raw, &s) != nil {
 		return zero, fmt.Errorf("%w: site pin or schema", invalid)
 	}
-	raw, err = read(source, "enrollment", 8<<20)
+	raw, err = read(src, "enrollment", 8<<20)
 	var e api.Enrollment
 	if err != nil || api.Sum(raw) != s.EnrollmentSHA || api.Decode(raw, &e) != nil {
 		return zero, fmt.Errorf("%w: enrollment pin or schema", invalid)
@@ -363,25 +382,15 @@ func Prepare(source, expected, role, dest string, root []byte) (Report, error) {
 	if err := s.validate(e, root, time.Now().Unix()); err != nil {
 		return zero, err
 	}
-	files, err := s.files(source, role, root, raw, e)
+	files, err := s.files(src, role, root, raw, e)
 	if err != nil {
 		return zero, fmt.Errorf("%w: role inputs", invalid)
 	}
-	parent := filepath.Dir(dest)
-	d, err := os.OpenFile(parent, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	d, err := privateDir(filepath.Dir(dest))
 	if err != nil {
 		return zero, fmt.Errorf("%w: destination parent", invalid)
 	}
 	defer d.Close()
-	info, err = d.Stat()
-	if err != nil || !info.IsDir() || !private(info) {
-		return zero, fmt.Errorf("%w: destination permissions", invalid)
-	}
-	tmp, err := os.MkdirTemp(parent, ".gpu-install-")
-	if err != nil {
-		return zero, fmt.Errorf("%w: staging directory", invalid)
-	}
-	defer os.RemoveAll(tmp)
 	result := Report{Project: s.Project, Region: s.Region, Role: role, SiteSHA: expected, WorkerImage: s.WorkerImage, Config: mount + role + ".json"}
 	result.Account = s.ToolingAccount
 	if role == "watchdog" || role == "guard" {
@@ -399,18 +408,11 @@ func Prepare(source, expected, role, dest string, root []byte) (Report, error) {
 		result.GuardSHA = s.GuardSHA
 		result.TransferSHA = s.TransferSHA
 	}
-	for name, data := range files {
-		mode := os.FileMode(0400)
-		if name == "checker" {
-			mode = 0500
-		}
-		if err = os.WriteFile(filepath.Join(tmp, name), data, mode); err != nil {
-			return zero, fmt.Errorf("%w: role file", invalid)
-		}
+	for name := range files {
 		result.Files = append(result.Files, name)
 	}
 	slices.Sort(result.Files)
-	if err = renameExclusive(int(d.Fd()), filepath.Base(tmp), filepath.Base(dest)); err != nil {
+	if err := publish(d, filepath.Base(dest), files); err != nil {
 		return zero, fmt.Errorf("cannot publish GPU role directory: %w", err)
 	}
 	return result, nil

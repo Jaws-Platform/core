@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/Jaws-Platform/contract/gpu"
+	"github.com/Jaws-Platform/core/internal/provider/gpuinstall"
 )
 
 func TestPhysicalPlacements(t *testing.T) {
@@ -30,7 +31,7 @@ func TestPhysicalPlacements(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := makePolicy("two", "second")
 			tc.edit(&p)
-			if err := compatiblePlacements([]gpu.Policy{current, p}); (err == nil) != tc.ok {
+			if err := gpuinstall.CompatiblePlacements([]gpu.Policy{current, p}); (err == nil) != tc.ok {
 				t.Fatalf("result %v", err)
 			}
 		})
@@ -65,7 +66,7 @@ func TestRetainedGPUAccess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			candidate := existing
 			tc.edit(&candidate)
-			if err := compatiblePlacements([]gpu.Policy{candidate, existing}); (err == nil) != tc.ok {
+			if err := gpuinstall.CompatiblePlacements([]gpu.Policy{candidate, existing}); (err == nil) != tc.ok {
 				t.Fatalf("unexpected result %v", err)
 			}
 		})

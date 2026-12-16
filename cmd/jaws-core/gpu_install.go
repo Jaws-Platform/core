@@ -33,7 +33,7 @@ func installGPU(args []string, out, stderr io.Writer) error {
 	if fs.NArg() != 0 || len(opts) != 4 {
 		return errors.New("expected --source, --site-sha256, --role and --output")
 	}
-	root, err := os.ReadFile(os.Getenv("JAWS_GPU_ROOT"))
+	root, err := gpuinstall.ReadRoot(os.Getenv("JAWS_GPU_ROOT"))
 	if err != nil || len(root) != 32 {
 		return errors.New("missing GPU installation root")
 	}
