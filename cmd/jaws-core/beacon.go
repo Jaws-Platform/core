@@ -114,7 +114,7 @@ func beaconStatus(args []string, out, stderr io.Writer, describe func(context.Co
 		default:
 			return waitForRelease(*project, *operationID, *waitFor, *summary, out)
 		}
-		return runBeaconOperation("status", beaconOperationInput{project: *project, operationID: *operationID, json: *asJSON}, out)
+		return runBeaconOperation("status", beaconOperationInput{project: *project, operationID: *operationID, json: *asJSON}, out, stderr)
 	}
 	if f.NArg() != 0 || !beaconServiceARN.MatchString(*service) {
 		return errors.New(beaconECSStatusUsage + " (requires a long ECS service ARN with cluster and service names)")

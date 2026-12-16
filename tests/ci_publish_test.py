@@ -106,7 +106,7 @@ class PublishTest(unittest.TestCase):
         seen = {}
 
         def run(command, **kwargs):
-            seen["command"] = command
+            seen["command"], seen["timeout"] = command, kwargs["timeout"]
             if "--pipeline" in command:
                 seen["pipeline"] = Path(command[command.index("--pipeline") + 1]).read_text()
             return subprocess.CompletedProcess(command, 0, stdout=b'{"operation_id": "r-1"}')
@@ -122,6 +122,10 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(seen["pipeline"], written)
         self.assertFalse(Path(seen["command"][seen["command"].index("--pipeline") + 1]).exists())
         self.assertNotIn("--pipeline", self.submitted("")["command"])
+
+    def test_gives_the_command_time_to_submit_twice(self):
+        # Core waits 20 seconds for an answer, pauses for 2 and may submit once more.
+        self.assertGreater(self.submitted("")["timeout"], 2 * 20 + 2)
 
     def test_follows_a_release_with_its_verdict(self):
         for code in (0, 1, 2):
