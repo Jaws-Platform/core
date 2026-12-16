@@ -96,7 +96,7 @@ jobs:
       binding: ${{ secrets.JAWS_CI_BINDING }}
 ```
 
-`project` defaults to the repository root, where Core discovers `project.hcl` or `.jaws/project.hcl`, and `deployment` defaults to `release`. Pull requests build and check only. Publication runs only when `publish` is true on the default branch. It re-checks the archive after transfer, then uses the [publishing action](ci-image-publishing.md) of the same Core release with the owner's CI binding. The tag is `ci-<run ID>` and the request ID `<repository>-ci-<run ID>`, so a retried job reuses both.
+`project` defaults to the repository root, where Core discovers `project.hcl` or `.jaws/project.hcl`, and `deployment` defaults to `release`. Pull requests build and check only. Publication runs only when `publish` is true on the default branch. It re-checks the archive after transfer, then uses the [publishing action](ci-image-publishing.md) of the same Core release with the owner's CI binding. The tag is `ci-<run ID>` and the request ID `<repository>-ci-<run ID>`, so a retried job reuses both. When the answer to a submission is lost, Core sends it once more with the same request ID, and Beacon returns the release it already has.
 
 The job that runs project code holds no identity token. The caller grants `id-token: write` for the publish job, which never checks out the project. Pull requests from forks build and check with a read-only token and no secrets. To review a fork's changes before they run, require approval for outside contributors in the repository's Actions settings.
 

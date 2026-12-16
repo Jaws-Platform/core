@@ -285,8 +285,9 @@ def submit(target, expected, args):
             written.write_text(args.pipeline, encoding="utf-8")
             command.extend(["--pipeline", str(written)])
         # Core owns API signing and response validation. Its endpoint comes from the enrolled binding.
+        # It may submit twice, and waits up to 20 seconds for each answer.
         proc = subprocess.run(command, env={**os.environ, "JAWS_BEACON_URL": target["beacon_url"]},
-                              stdout=subprocess.PIPE, timeout=30)
+                              stdout=subprocess.PIPE, timeout=60)
     if proc.returncode:
         raise PublishError("Beacon admission failed. Retry with the same request ID and digest.")
     return json.loads(proc.stdout)["operation_id"]

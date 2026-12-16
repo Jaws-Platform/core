@@ -35,6 +35,12 @@ var (
 	beaconGatewayStage = regexp.MustCompile(`^/[A-Za-z0-9_-]{1,128}/?$`)
 )
 
+// beaconTimeout bounds one request. Beacon's proxy may take 12 seconds to
+// answer, after a cold start that its own limit leaves out. submitPause is the
+// wait before a submission is repeated. The publish-image action allows for two
+// requests and the pause. Tests shorten both.
+var beaconTimeout, submitPause = 20 * time.Second, 2 * time.Second
+
 type beaconOperationInput struct {
 	project, operationID string
 	requestID, digest    string
@@ -82,7 +88,7 @@ func beaconOperationCommand(command string, args []string, out, stderr io.Writer
 	if f.NArg() != 0 {
 		return fmt.Errorf("beacon %s takes no positional arguments", command)
 	}
-	return runBeaconOperation(command, input, out)
+	return runBeaconOperation(command, input, out, stderr)
 }
 
 func validBeaconOperationID(command, id string) bool {
@@ -117,7 +123,7 @@ func beaconOrigin() (origin, region string, err error) {
 	return origin, "", err
 }
 
-func runBeaconOperation(command string, input beaconOperationInput, out io.Writer) error {
+func runBeaconOperation(command string, input beaconOperationInput, out, stderr io.Writer) error {
 	if !beaconLabel.MatchString(input.project) {
 		return errors.New("--project must be a valid enrolled project label")
 	}
@@ -174,10 +180,34 @@ func runBeaconOperation(command string, input beaconOperationInput, out io.Write
 		}
 	}
 	code, data, err := beaconRequest(method, path, body)
+	if command == "submit" && answerLost(code, err) {
+		// Beacon may have the submission. It answers a repeated request ID with
+		// the original operation, which no other command can count on.
+		reason := err
+		if reason == nil {
+			reason = beaconFailure(code, data)
+		}
+		fmt.Fprintf(stderr, "No answer about the submission: %v. Sending it once more with the same request ID.\n", reason)
+		time.Sleep(submitPause)
+		code, data, err = beaconRequest(method, path, body)
+	}
 	if err != nil {
 		return err
 	}
 	return writeBeaconOperation(out, command, input, code, data)
+}
+
+// lostAnswer is the error of a request that was sent and not answered in full.
+type lostAnswer struct{ error }
+
+func (e lostAnswer) Unwrap() error { return e.error }
+
+// answerLost reports whether Beacon may have acted on a request without the
+// caller learning of it. The proxy and the API gateway answer 502 to 504 when
+// Beacon did not answer them.
+func answerLost(code int, err error) bool {
+	var lost lostAnswer
+	return errors.As(err, &lost) || err == nil && code >= http.StatusBadGateway && code <= http.StatusGatewayTimeout
 }
 
 // beaconRequest signs and sends one request, and returns Beacon's answer.
@@ -220,20 +250,20 @@ func beaconRequest(method, path string, body []byte) (int, []byte, error) {
 	defer transport.CloseIdleConnections()
 	client := &http.Client{
 		Transport: transport,
-		Timeout:   5 * time.Second,
+		Timeout:   beaconTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("contact Beacon: %w", err)
+		return 0, nil, lostAnswer{fmt.Errorf("contact Beacon: %w", err)}
 	}
 	defer resp.Body.Close()
 	const maxResponse = 64 << 10
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
-		return 0, nil, fmt.Errorf("read Beacon response: %w", err)
+		return 0, nil, lostAnswer{fmt.Errorf("read Beacon response: %w", err)}
 	}
 	if len(data) > maxResponse {
 		return 0, nil, errors.New("Beacon response exceeded 64 KiB")
