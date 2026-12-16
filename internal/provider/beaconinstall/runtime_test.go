@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -134,14 +136,51 @@ func (f *fakeS3) DeleteObject(_ context.Context, in *s3.DeleteObjectInput, _ ...
 	return &s3.DeleteObjectOutput{}, nil
 }
 
+// fakeLogs answers a filter of ?"phrase" terms as CloudWatch does. Each element
+// of pages is one answer, and an answer can be empty while more follow.
 type fakeLogs struct {
 	input *cloudwatchlogs.FilterLogEventsInput
+	pages [][]string
 }
 
 func (f *fakeLogs) FilterLogEvents(_ context.Context, in *cloudwatchlogs.FilterLogEventsInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.FilterLogEventsOutput, error) {
 	f.input = in
-	return &cloudwatchlogs.FilterLogEventsOutput{Events: []logstypes.FilteredLogEvent{{Message: aws.String("LOG:  database system is shut down")}}}, nil
+	page, _ := strconv.Atoi(aws.ToString(in.NextToken))
+	out := &cloudwatchlogs.FilterLogEventsOutput{}
+	if page+1 < len(f.pages) {
+		out.NextToken = aws.String(strconv.Itoa(page + 1))
+	}
+	for i, line := range f.pages[page] {
+		for _, term := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(aws.ToString(in.FilterPattern), -1) {
+			if strings.Contains(line, term[1]) {
+				out.Events = append(out.Events, logstypes.FilteredLogEvent{Message: aws.String(line), Timestamp: aws.Int64(int64(page*1000 + i))})
+				break
+			}
+		}
+	}
+	return out, nil
 }
+
+// The lines of a real Beacon task. Its PostgreSQL image starts a temporary
+// server, stops it, and only then starts the one that Beacon uses.
+var (
+	setupServer = []string{
+		"[36] LOG:  starting PostgreSQL 15.20 (Debian 15.20-1.pgdg13+1) on aarch64-unknown-linux-gnu",
+		"[39] LOG:  database system was shut down at 2026-12-15 02:10:51 UTC",
+		"[36] LOG:  database system is ready to accept connections",
+		"[36] LOG:  received fast shutdown request",
+		"[36] LOG:  database system is shut down",
+	}
+	serverStart = []string{
+		"[1] LOG:  starting PostgreSQL 15.20 (Debian 15.20-1.pgdg13+1) on aarch64-unknown-linux-gnu",
+		"[67] LOG:  database system was shut down at 2026-12-15 02:23:49 UTC",
+		"[1] LOG:  database system is ready to accept connections",
+	}
+	serverStop = []string{
+		"[1] LOG:  received fast shutdown request",
+		"[1] LOG:  database system is shut down",
+	}
+)
 
 func installed(t *testing.T) (*Runtime, *fakeECS, *fakeS3, *fakeLogs) {
 	t.Helper()
@@ -152,7 +191,7 @@ func installed(t *testing.T) (*Runtime, *fakeECS, *fakeS3, *fakeLogs) {
 		{Key: aws.String("tooling/writer.json"), IsLatest: aws.Bool(false), VersionId: aws.String("v1"), ETag: aws.String(`"old"`)},
 		{Key: aws.String("tooling/writer.json"), IsLatest: aws.Bool(true), VersionId: aws.String("v2"), ETag: aws.String(`"current"`)},
 	}}
-	l := &fakeLogs{}
+	l := &fakeLogs{pages: [][]string{slices.Concat(setupServer, serverStart, serverStop)}}
 	r, err := open(context.Background(), account, "tooling", "beacon", e, s, l)
 	if err != nil {
 		t.Fatal(err)
@@ -273,5 +312,29 @@ func TestRuntimeObservesTasksAndShutdown(t *testing.T) {
 	}
 	if _, err := open(ctx, account, "tooling", "other", e, nil, nil); err == nil {
 		t.Fatal("opened a service that does not exist")
+	}
+}
+
+func TestCleanShutdownIsTheServersOwn(t *testing.T) {
+	for name, test := range map[string]struct {
+		pages [][]string
+		clean bool
+	}{
+		"the server shut down":                    {[][]string{slices.Concat(setupServer, serverStart, serverStop)}, true},
+		"only the temporary server shut down":     {[][]string{slices.Concat(setupServer, serverStart)}, false},
+		"the server stopped before it was ready":  {[][]string{slices.Concat(setupServer, serverStart[:1])}, false},
+		"the server only received the request":    {[][]string{slices.Concat(setupServer, serverStart, serverStop[:1])}, false},
+		"the shutdown follows an empty page":      {[][]string{slices.Concat(setupServer, serverStart), {}, serverStop}, true},
+		"the server's start is on the later page": {[][]string{setupServer, {}, serverStart}, false},
+		"no lines": {[][]string{{}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _, _, l := installed(t)
+			l.pages = test.pages
+			clean, err := r.CleanShutdown(context.Background(), beaconupgrade.Task{ARN: taskARN, Definition: family + "1"})
+			if err != nil || clean != test.clean {
+				t.Fatalf("clean = %t, %v, want %t", clean, err, test.clean)
+			}
+		})
 	}
 }

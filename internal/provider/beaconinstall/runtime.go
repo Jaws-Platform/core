@@ -191,8 +191,16 @@ func convert(task ecstypes.Task) beaconupgrade.Task {
 	return result
 }
 
-// CleanShutdown looks for PostgreSQL's completed-shutdown line in the stopped
-// task's log stream. A container without CloudWatch logs proves nothing.
+// What PostgreSQL logs first when a server starts, and last when it has shut down.
+const (
+	serverStarting = "starting PostgreSQL"
+	serverShutDown = "database system is shut down"
+)
+
+// CleanShutdown reports whether the last thing the stopped task's PostgreSQL
+// logged about itself is a completed shutdown. The shutdown line alone proves
+// nothing: at every start the image starts and stops a temporary server before
+// the one Beacon uses. A container without CloudWatch logs proves nothing either.
 func (r *Runtime) CleanShutdown(ctx context.Context, task beaconupgrade.Task) (bool, error) {
 	definition, err := r.definition(ctx, task.Definition)
 	if err != nil {
@@ -204,16 +212,26 @@ func (r *Runtime) CleanShutdown(ctx context.Context, task beaconupgrade.Task) (b
 		}
 		options := c.LogConfiguration.Options
 		stream := options["awslogs-stream-prefix"] + "/postgres/" + path.Base(task.ARN)
-		out, err := r.logs.FilterLogEvents(ctx, &cloudwatchlogs.FilterLogEventsInput{LogGroupName: aws.String(options["awslogs-group"]),
-			LogStreamNames: []string{stream}, FilterPattern: aws.String(`"database system is shut down"`)})
-		if err != nil {
-			var api smithy.APIError
-			if errors.As(err, &api) && api.ErrorCode() == "ResourceNotFoundException" {
-				return false, nil
+		// A page can be empty while more follow, so read them all.
+		pages := cloudwatchlogs.NewFilterLogEventsPaginator(r.logs, &cloudwatchlogs.FilterLogEventsInput{LogGroupName: aws.String(options["awslogs-group"]),
+			LogStreamNames: []string{stream}, FilterPattern: aws.String(fmt.Sprintf("?%q ?%q", serverStarting, serverShutDown))})
+		clean, last := false, int64(0)
+		for pages.HasMorePages() {
+			page, err := pages.NextPage(ctx)
+			if err != nil {
+				var api smithy.APIError
+				if errors.As(err, &api) && api.ErrorCode() == "ResourceNotFoundException" {
+					return false, nil
+				}
+				return false, fmt.Errorf("read PostgreSQL shutdown log: %w", err)
 			}
-			return false, fmt.Errorf("read PostgreSQL shutdown log: %w", err)
+			for _, event := range page.Events {
+				if at := aws.ToInt64(event.Timestamp); at >= last {
+					clean, last = strings.Contains(aws.ToString(event.Message), serverShutDown), at
+				}
+			}
 		}
-		return len(out.Events) > 0, nil
+		return clean, nil
 	}
 	return false, nil
 }
