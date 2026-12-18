@@ -214,7 +214,7 @@ func (p *Platform) PreviewGPU(proj *Project, req GPURequest) (GPUPreview, error)
 		v.GPU = GPULimit{Ceiling: pipe.GPUSeconds, Effective: pipe.GPUSeconds}
 	} else {
 		if !slices.Contains(pipe.Profiles, req.Profile) {
-			return v, fmt.Errorf("profile %q is not allowed", req.Profile)
+			return v, fmt.Errorf("compute profile %q is not allowed", req.Profile)
 		}
 		if strings.TrimSpace(req.Snapshot) == "" || !strings.HasPrefix(req.Config, "experiments/") || artifact.ValidateKey(req.Config) != nil {
 			return v, fmt.Errorf("training needs a snapshot and a config under experiments/")

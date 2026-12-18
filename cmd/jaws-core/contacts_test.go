@@ -142,7 +142,7 @@ alternate_contact "research-operations" {
 		runs++
 		out := filepath.Join(dir, fmt.Sprintf("report-%d.json", runs))
 		var stdout, stderr bytes.Buffer
-		args := []string{"preview", "--platform", platform, "--out", out, "--owner-binding", bindingPath, "--profile", "test"}
+		args := []string{"preview", "--platform", platform, "--out", out, "--owner-binding", bindingPath, "--reader-aws-profile", "test"}
 		if expected != "" {
 			args = append(args, "--expect-observation", expected)
 		}

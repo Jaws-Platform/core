@@ -19,7 +19,7 @@ import (
 type workforceObserver func(context.Context, string, workforce.Binding, config.WorkforcePolicy) (workforce.Snapshot, error)
 
 func runWorkforce(ctx context.Context, args []string, out, stderr io.Writer, observe workforceObserver) error {
-	const usage = "usage: jaws-core workforce preview --platform FILE|DIR --owner-binding FILE --profile NAME [--expect-observation SHA256]"
+	const usage = "usage: jaws-core workforce preview --platform FILE|DIR --owner-binding FILE --reader-aws-profile NAME [--expect-observation SHA256]"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -36,15 +36,18 @@ func runWorkforce(ctx context.Context, args []string, out, stderr io.Writer, obs
 	f.Usage = func() { fmt.Fprintln(stderr, usage); f.PrintDefaults() }
 	platform := f.String("platform", "", platformHelp)
 	path := f.String("owner-binding", "", "protected owner binding and ownership JSON")
-	profile := f.String("profile", "", "explicit AWS profile for the bound read-only owner role")
+	reader := f.String("reader-aws-profile", "", "explicit AWS profile for the bound read-only owner role")
 	expected := f.String("expect-observation", "", "require the same AWS observation as a previous preview")
+	if err := renamedFlag(args[1:], readerProfile); err != nil {
+		return err
+	}
 	if err := f.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
-	if f.NArg() != 0 || *platform == "" || *path == "" || *profile == "" {
+	if f.NArg() != 0 || *platform == "" || *path == "" || *reader == "" {
 		return errors.New(usage)
 	}
 	var binding workforce.Binding
@@ -60,7 +63,7 @@ func runWorkforce(ctx context.Context, args []string, out, stderr io.Writer, obs
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	actual, err := observe(ctx, *profile, binding, policy.WorkforcePolicy)
+	actual, err := observe(ctx, *reader, binding, policy.WorkforcePolicy)
 	if err != nil {
 		return err
 	}

@@ -23,7 +23,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const contactApplyUsage = "       jaws-core contacts apply --platform FILE|DIR --owner-binding FILE --profile NAME --writer-profile NAME --plan FILE --approval FILE"
+const contactApplyUsage = "       jaws-core contacts apply --platform FILE|DIR --owner-binding FILE --reader-aws-profile NAME --writer-aws-profile NAME --plan FILE --approval FILE"
 
 type contactWriterOpener func(context.Context, string, contacts.Binding) (func(context.Context, config.ContactFields) error, error)
 
@@ -99,10 +99,13 @@ func applyContact(ctx context.Context, args []string, out io.Writer, observe con
 	f.SetOutput(io.Discard)
 	platform := f.String("platform", "", "")
 	path := f.String("owner-binding", "", "")
-	reader := f.String("profile", "", "")
-	writer := f.String("writer-profile", "", "")
+	reader := f.String("reader-aws-profile", "", "")
+	writer := f.String("writer-aws-profile", "", "")
 	file := f.String("plan", "", "")
 	approval := f.String("approval", "", "")
+	if err := renamedFlag(args, map[string]string{"profile": "reader-aws-profile", "writer-profile": "writer-aws-profile"}); err != nil {
+		return err
+	}
 	err := f.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(out, contactApplyUsage)

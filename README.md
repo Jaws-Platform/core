@@ -249,7 +249,7 @@ umask 077
 jaws core workforce preview \
   --platform ./platform/.jaws/platform.hcl \
   --owner-binding ./private/workforce-binding.json \
-  --profile workforce-review > ./private/workforce-preview.json
+  --reader-aws-profile workforce-review > ./private/workforce-preview.json
 ```
 
 The binding comes from customer-controlled ownership records. It contains the following keys.
@@ -297,7 +297,7 @@ The binding's `accounts` must match the platform aliases and IDs. Provide any pr
 jaws core contacts preview \
   --platform /private/platform/.jaws/platform.hcl \
   --owner-binding /private/platform/contacts-binding.json \
-  --profile contacts-reader \
+  --reader-aws-profile contacts-reader \
   --out /private/platform/previews/contacts.json
 ```
 

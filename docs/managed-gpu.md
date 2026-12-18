@@ -55,7 +55,7 @@ Both Spot and On-Demand require a matching restore pass. A compatible experiment
 
 ```sh
 jaws core job plan --platform "$OWNER" --project "$PROJECT" --repository "$REPOSITORY" \
-  --job train --profile single-spot --image-digest "$IMAGE" --snapshot s42 \
+  --job train --compute-profile single-spot --image-digest "$IMAGE" --snapshot s42 \
   --config experiments/run-42.json --wall-time 100m --gpu-time 80m --retries 2 --plan fit.json
 ```
 
