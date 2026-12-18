@@ -31,22 +31,31 @@ var awsIdentityVariables = []string{"AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_WEB
 type beaconFlags struct{ profile, url string }
 
 func (b *beaconFlags) register(f *flag.FlagSet) {
-	for _, option := range []struct {
-		name, help string
-		value      *string
-	}{
-		{"profile", "`NAME` of a profile that jaws configure saved", &b.profile},
-		{"beacon-url", "`URL` of the Beacon API, instead of the profile's", &b.url},
-	} {
-		f.Func(option.name, option.help, func(value string) error {
-			// An unset shell variable would otherwise select another Beacon.
-			if value == "" {
-				return fmt.Errorf("--%s needs a value", option.name)
-			}
-			*option.value = value
-			return nil
-		})
+	requiredValue(f, "profile", "`NAME` of a profile that jaws configure saved", &b.profile)
+	requiredValue(f, "beacon-url", "`URL` of the Beacon API, instead of the profile's", &b.url)
+}
+
+// requiredValue refuses an empty value. An unset shell variable would otherwise
+// select another Beacon.
+func requiredValue(f *flag.FlagSet, name, help string, target *string) {
+	f.Func(name, help, func(value string) error {
+		if value == "" {
+			return fmt.Errorf("--%s needs a value", name)
+		}
+		*target = value
+		return nil
+	})
+}
+
+// profileSetting is the name of the profile to use.
+func (b beaconFlags) profileSetting() setting {
+	if b.profile != "" {
+		return setting{value: b.profile, source: "--profile"}
 	}
+	if name := os.Getenv("JAWS_PROFILE"); name != "" {
+		return setting{value: name, source: "JAWS_PROFILE"}
+	}
+	return setting{value: "default", source: "default"}
 }
 
 // setting is one value and where it came from. The source is empty when nothing
@@ -63,16 +72,8 @@ type beaconSettings struct{ profile, url, awsProfile setting }
 // profile it names beats the environment too. The file is opened only when a
 // value is still needed, or always for jaws configure list.
 func (b beaconFlags) settings(always bool) (beaconSettings, error) {
-	var s beaconSettings
+	s := beaconSettings{profile: b.profileSetting()}
 	asked := b.profile != ""
-	switch {
-	case asked:
-		s.profile = setting{value: b.profile, source: "--profile"}
-	case os.Getenv("JAWS_PROFILE") != "":
-		s.profile = setting{value: os.Getenv("JAWS_PROFILE"), source: "JAWS_PROFILE"}
-	default:
-		s.profile = setting{value: "default", source: "default"}
-	}
 	named := s.profile.source != "default"
 
 	var identity setting
