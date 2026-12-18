@@ -32,7 +32,8 @@ const beaconUsage = `Usage: jaws beacon <command> [options]
   upgrade preview --service-arn ARN --plan NEW_FILE [--release TAG]
   upgrade apply --plan FILE --plan-sha256 DIGEST
 
-For releases, set JAWS_BEACON_URL to the private API stage URL and use an authorized AWS role.
+For releases, run jaws configure once, or set JAWS_BEACON_URL, and use an authorized AWS role.
+Release commands also take --profile NAME and --beacon-url URL.
 The local fixture also accepts a loopback URL and JAWS_BEACON_TOKEN.
 GPU commands support private mTLS and the loopback fixture. Run jaws beacon gpu --help for details.`
 
@@ -83,6 +84,8 @@ func beaconStatus(args []string, out, stderr io.Writer, describe func(context.Co
 	waitFor := f.Duration("wait-for", 45*time.Minute, "how long to follow it")
 	summary := f.String("summary", "", "Markdown file to append the result to")
 	asJSON := f.Bool("json", false, "print Beacon's answer about a release as JSON")
+	var flags beaconFlags
+	flags.register(f)
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -112,9 +115,13 @@ func beaconStatus(args []string, out, stderr io.Writer, describe func(context.Co
 		case !beaconLabel.MatchString(*project) || !beaconOperationID.MatchString(*operationID):
 			return errors.New("--project and --operation-id must name one release")
 		default:
-			return waitForRelease(*project, *operationID, *waitFor, *summary, out)
+			beacon, err := flags.connect()
+			if err != nil {
+				return err
+			}
+			return waitForRelease(beacon, *project, *operationID, *waitFor, *summary, out)
 		}
-		return runBeaconOperation("status", beaconOperationInput{project: *project, operationID: *operationID, json: *asJSON}, out, stderr)
+		return runBeaconOperation("status", beaconOperationInput{project: *project, operationID: *operationID, beacon: flags, json: *asJSON}, out, stderr)
 	}
 	if f.NArg() != 0 || !beaconServiceARN.MatchString(*service) {
 		return errors.New(beaconECSStatusUsage + " (requires a long ECS service ARN with cluster and service names)")

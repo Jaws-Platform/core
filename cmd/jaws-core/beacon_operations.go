@@ -1,9 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,9 +10,6 @@ import (
 	"os"
 	"regexp"
 	"time"
-
-	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 
 	templates "github.com/Jaws-Platform/contract/pipeline"
 
@@ -44,6 +38,7 @@ type beaconOperationInput struct {
 	publication          beaconPublication
 	pipelineFile         string
 	pipeline             *templates.Project
+	beacon               beaconFlags
 	json                 bool // print the body of a release too
 }
 
@@ -65,6 +60,7 @@ func beaconOperationCommand(command string, args []string, out, stderr io.Writer
 	f.SetOutput(stderr)
 	var input beaconOperationInput
 	f.StringVar(&input.project, "project", "", "enrolled project of the operation")
+	input.beacon.register(f)
 	if command != "submit" {
 		f.BoolVar(&input.json, "json", false, "print Beacon's answer as JSON")
 	}
@@ -98,13 +94,6 @@ func beaconLocalOrigin() (string, error) {
 		return "", fmt.Errorf("JAWS_BEACON_URL %w", err)
 	}
 	return origin, nil
-}
-
-func beaconOrigin() (origin, region string, err error) {
-	if origin, region, err = userconfig.ParseAddress(os.Getenv("JAWS_BEACON_URL")); err != nil {
-		return "", "", fmt.Errorf("JAWS_BEACON_URL %w", err)
-	}
-	return origin, region, nil
 }
 
 func runBeaconOperation(command string, input beaconOperationInput, out, stderr io.Writer) error {
@@ -163,7 +152,11 @@ func runBeaconOperation(command string, input beaconOperationInput, out, stderr 
 			method, body = http.MethodPost, []byte("{}")
 		}
 	}
-	code, data, err := beaconRequest(method, path, body)
+	beacon, err := input.beacon.connect()
+	if err != nil {
+		return err
+	}
+	code, data, err := beacon.request(method, path, body)
 	if command == "submit" && answerLost(code, err) {
 		// Beacon may have the submission. It answers a repeated request ID with
 		// the original operation, which no other command can count on.
@@ -173,12 +166,12 @@ func runBeaconOperation(command string, input beaconOperationInput, out, stderr 
 		}
 		fmt.Fprintf(stderr, "No answer about the submission: %v. Sending it once more with the same request ID.\n", reason)
 		time.Sleep(submitPause)
-		code, data, err = beaconRequest(method, path, body)
+		code, data, err = beacon.request(method, path, body)
 	}
 	if err != nil {
 		return err
 	}
-	return writeBeaconOperation(out, command, input, code, data)
+	return beacon.explain(writeBeaconOperation(out, command, input, code, data))
 }
 
 // lostAnswer is the error of a request that was sent and not answered in full.
@@ -192,67 +185,6 @@ func (e lostAnswer) Unwrap() error { return e.error }
 func answerLost(code int, err error) bool {
 	var lost lostAnswer
 	return errors.As(err, &lost) || err == nil && code >= http.StatusBadGateway && code <= http.StatusGatewayTimeout
-}
-
-// beaconRequest signs and sends one request, and returns Beacon's answer.
-func beaconRequest(method, path string, body []byte) (int, []byte, error) {
-	origin, region, err := beaconOrigin()
-	if err != nil {
-		return 0, nil, err
-	}
-	req, err := http.NewRequest(method, origin+path, bytes.NewReader(body))
-	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if region == "" {
-		token := os.Getenv("JAWS_BEACON_TOKEN")
-		if !beaconBearerToken.MatchString(token) {
-			return 0, nil, errors.New("JAWS_BEACON_TOKEN must contain a valid local bearer token")
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-	} else {
-		ctx := req.Context()
-		cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region))
-		if err != nil {
-			return 0, nil, err
-		}
-		credentials, err := cfg.Credentials.Retrieve(ctx)
-		if err != nil {
-			return 0, nil, err
-		}
-		hash := sha256.Sum256(body)
-		if err := v4.NewSigner().SignHTTP(ctx, credentials, req, hex.EncodeToString(hash[:]), "execute-api", region, time.Now()); err != nil {
-			return 0, nil, err
-		}
-	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	defer transport.CloseIdleConnections()
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   beaconTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, nil, lostAnswer{fmt.Errorf("contact Beacon: %w", err)}
-	}
-	defer resp.Body.Close()
-	const maxResponse = 64 << 10
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	if err != nil {
-		return 0, nil, lostAnswer{fmt.Errorf("read Beacon response: %w", err)}
-	}
-	if len(data) > maxResponse {
-		return 0, nil, errors.New("Beacon response exceeded 64 KiB")
-	}
-	return resp.StatusCode, data, nil
 }
 
 func writeBeaconOperation(out io.Writer, command string, input beaconOperationInput, code int, data []byte) error {
