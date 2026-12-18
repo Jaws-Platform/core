@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.42.0](https://github.com/Jaws-Platform/core/compare/v0.41.1...v0.42.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** name the aws and compute profile flags for what they select ([#121](https://github.com/Jaws-Platform/core/issues/121))
+
+### Features
+
+* **cli:** name the aws and compute profile flags for what they select ([#121](https://github.com/Jaws-Platform/core/issues/121)) ([991f307](https://github.com/Jaws-Platform/core/commit/991f30730b9ffc3a6336171e2dc779a36a9e3fe4))
+
 ## [0.41.1](https://github.com/Jaws-Platform/core/compare/v0.41.0...v0.41.1) (2026-12-16)
 
 
