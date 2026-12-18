@@ -10,29 +10,26 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"regexp"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 
 	templates "github.com/Jaws-Platform/contract/pipeline"
+
+	"github.com/Jaws-Platform/core/internal/userconfig"
 )
 
 var (
-	beaconLabel        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
-	beaconECRSource    = regexp.MustCompile(`^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9]+([._/-][a-z0-9]+)*$`)
-	beaconDigest       = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	beaconOperationID  = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
-	beaconLegacyID     = regexp.MustCompile(`^r-[0-9a-f]{64}$`)
-	beaconErrorCode    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
-	beaconBearerToken  = regexp.MustCompile(`^[!-~]+$`)
-	beaconGatewayHost  = regexp.MustCompile(`^[a-z0-9]+\.execute-api\.([a-z0-9-]+)\.amazonaws\.com$`)
-	beaconGatewayStage = regexp.MustCompile(`^/[A-Za-z0-9_-]{1,128}/?$`)
+	beaconLabel       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+	beaconECRSource   = regexp.MustCompile(`^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9]+([._/-][a-z0-9]+)*$`)
+	beaconDigest      = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	beaconOperationID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+	beaconLegacyID    = regexp.MustCompile(`^r-[0-9a-f]{64}$`)
+	beaconErrorCode   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
+	beaconBearerToken = regexp.MustCompile(`^[!-~]+$`)
 )
 
 // beaconTimeout bounds one request. Beacon's proxy may take 12 seconds to
@@ -96,31 +93,18 @@ func validBeaconOperationID(command, id string) bool {
 }
 
 func beaconLocalOrigin() (string, error) {
-	origin, err := url.Parse(os.Getenv("JAWS_BEACON_URL"))
-	if err == nil && origin.Scheme == "http" && origin.Hostname() == "127.0.0.1" && origin.User == nil &&
-		(origin.Path == "" || origin.Path == "/") && origin.RawPath == "" && !origin.ForceQuery &&
-		origin.RawQuery == "" && origin.Fragment == "" && origin.RawFragment == "" {
-		port, err := strconv.Atoi(origin.Port())
-		if err == nil && port >= 1 && port <= 65535 {
-			return "http://" + origin.Host, nil
-		}
+	origin, err := userconfig.ParseLoopback(os.Getenv("JAWS_BEACON_URL"))
+	if err != nil {
+		return "", fmt.Errorf("JAWS_BEACON_URL %w", err)
 	}
-	return "", errors.New("JAWS_BEACON_URL must be an HTTP origin on 127.0.0.1 with an explicit port")
+	return origin, nil
 }
 
 func beaconOrigin() (origin, region string, err error) {
-	if raw := os.Getenv("JAWS_BEACON_URL"); strings.HasPrefix(raw, "https://") {
-		endpoint, parseError := url.Parse(raw)
-		if parseError == nil && endpoint.User == nil && endpoint.RawPath == "" && endpoint.RawQuery == "" &&
-			!endpoint.ForceQuery && endpoint.Fragment == "" && beaconGatewayStage.MatchString(endpoint.Path) {
-			if host := beaconGatewayHost.FindStringSubmatch(endpoint.Host); len(host) == 2 {
-				return strings.TrimSuffix(raw, "/"), host[1], nil
-			}
-		}
-		return "", "", errors.New("JAWS_BEACON_URL must be an HTTPS execute-api stage URL")
+	if origin, region, err = userconfig.ParseAddress(os.Getenv("JAWS_BEACON_URL")); err != nil {
+		return "", "", fmt.Errorf("JAWS_BEACON_URL %w", err)
 	}
-	origin, err = beaconLocalOrigin()
-	return origin, "", err
+	return origin, region, nil
 }
 
 func runBeaconOperation(command string, input beaconOperationInput, out, stderr io.Writer) error {
