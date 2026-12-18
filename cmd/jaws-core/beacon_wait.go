@@ -22,13 +22,13 @@ var errReleaseNotCompleted = errors.New("the release did not complete")
 // is up. Only a release that went wrong is a failure. One that waits for an
 // approval has done what it could, and one that still runs is not known to
 // have failed.
-func waitForRelease(project, id string, limit time.Duration, summary string, out io.Writer) error {
+func waitForRelease(beacon beaconClient, project, id string, limit time.Duration, summary string, out io.Writer) error {
 	path := "/v1/projects/" + project + "/operations/" + id
 	end := time.Now().Add(limit)
 	last, refusals, answered := "", 0, time.Now()
 	var r *beaconRelease
 	for {
-		got, err := readRelease(path, project, id)
+		got, err := readRelease(beacon, path, project, id)
 		if err != nil {
 			var refusal *beaconRefusal
 			if errors.As(err, &refusal) && refusal.status < http.StatusInternalServerError {

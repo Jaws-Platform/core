@@ -61,7 +61,7 @@ The last command clears the clipboard. Then keep `approver.pem` somewhere safe a
 
 ## Approve a release
 
-Set `JAWS_BEACON_URL` to your Beacon API and use an AWS role with the Beacon roles `reader` and `issuer`.
+Run `jaws configure` once with your Beacon API's address and an AWS profile whose role has the Beacon roles `reader` and `issuer`. Or set `JAWS_BEACON_URL` and `AWS_PROFILE`. [Profiles and which value wins](../README.md#configure-beacon-access)
 
 ```sh
 jaws beacon approve --project catalog-api --operation-id "$RELEASE" --keychain catalog-approver

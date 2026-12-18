@@ -34,6 +34,7 @@ Core ships as one on-demand executable. Its built-in workloads have distinct res
 | --- | --- |
 | `cmd/jaws-core` | Parse commands, resolve configuration, select the provider and render workload results and exit codes. |
 | `internal/config` | Decode literal HCL using the bundled schemas. Resolve onboarding, grants and typed workload bindings. |
+| `internal/userconfig` | Read, check and change the named profiles in one person's `~/.jaws/config.hcl`. It holds no secrets and contacts nothing. |
 | `internal/workload/site` | Decide which keys may change, bind a preview to a target, reject stale evidence and verify recovery. This package defines the operations it needs from a build and a target. |
 | `internal/provider/local` | Inspect the local filesystem, identify and lock the target, verify bytes, and atomically replace or remove files. |
 | `internal/provider/s3` | Verify the operator binding and bucket settings, observe owned revisions, and conditionally write new versions or delete markers. Preserve serving metadata and tags on replacements. |

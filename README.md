@@ -216,6 +216,39 @@ Standalone projects can keep direct environment mappings. To share placement, ad
 
 When upgrading from contract v0.5.0 or v0.6.0, review the stage accounts and named operation bindings before setting `contract_version = "0.11.0"` in the platform entry file and each project file. Existing bucket declarations keep their logical names and grants. Preserve the original protected operator settings, provisioning ledger and independent recovery access. Obtain a fresh bucket preview and applicable approval against the current policy before resuming a reservation. Finish an in-progress site publish with its original binary and plan. For v0.4.0 and earlier, also review the earlier migration steps. [Stage-account review](#preview-the-stage-account-upgrade) · [Operation comparison](#compare-operation-bindings-before-removing-uses) · [Earlier migration steps](https://github.com/Jaws-Platform/core/blob/v0.6.0/README.md#run-a-preview)
 
+## Configure Beacon access
+
+Save your Beacon API's address, and the AWS profile that signs requests to it, once:
+
+```sh
+jaws configure
+```
+
+`jaws beacon submit`, `status`, `cancel`, `retry` and `approve` then need nothing exported. The settings are in `~/.jaws/config.hcl`, which you can also edit. Keep a profile for each Beacon:
+
+```hcl
+profile "default" {
+  beacon_url  = "https://abc123.execute-api.us-east-1.amazonaws.com/prod"
+  aws_profile = "tooling-approver"
+}
+
+profile "customer-b" {
+  beacon_url  = "https://def456.execute-api.us-west-2.amazonaws.com/prod"
+  aws_profile = "customer-b-release"
+}
+```
+
+Choose one with `--profile customer-b`, or with `JAWS_PROFILE` for a whole session. Otherwise Core uses `default`. `jaws configure set`, `unset`, `list` and `profiles` work without questions. `list` shows the values in use and where each comes from.
+
+The first value found wins:
+
+| | With `--profile` | Without `--profile` |
+| --- | --- | --- |
+| Beacon address | `--beacon-url`, then the profile | `--beacon-url`, then `JAWS_BEACON_URL`, then the profile |
+| AWS identity | The profile, then the AWS SDK's usual order | AWS variables such as `AWS_PROFILE` or `AWS_ACCESS_KEY_ID`, then the profile, then the AWS SDK's usual order |
+
+The file holds no secrets. AWS credentials stay with the AWS CLI. `JAWS_CONFIG_FILE` names another file. `jaws beacon gpu`, `jaws beacon upgrade` and `jaws beacon status --service-arn` do not use profiles.
+
 ## Check a deployed Beacon
 
 Customer operators can inspect the installed Beacon ECS service using the service ARN from their Tooling account. Use the AWS SDK credential chain with a role that allows only `ecs:DescribeServices` on that service ARN for this operation. The ARN selects the region and cluster.

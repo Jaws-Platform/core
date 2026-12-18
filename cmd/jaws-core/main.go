@@ -373,8 +373,9 @@ func runJAWS(args []string, out, stderr io.Writer) int {
 	const usage = `Usage: jaws <group> <subcommand> [options]
 
 Groups:
-  core    Validate declarations, preview or publish sites and mirrors, and manage infrastructure
-  beacon  Submit, inspect, and cancel operations, or inspect a deployed Beacon service
+  core       Validate declarations, preview or publish sites and mirrors, and manage infrastructure
+  beacon     Submit, inspect, and cancel operations, or inspect a deployed Beacon service
+  configure  Save the Beacon address and AWS profile that jaws beacon uses
 
 Run jaws <group> --help for group commands.`
 	if len(args) == 0 {
@@ -391,6 +392,8 @@ Run jaws <group> --help for group commands.`
 		return run(args[1:], out, stderr, local.OpenTarget)
 	case "beacon":
 		return runBeacon(args[1:], out, stderr, describeBeacon)
+	case "configure":
+		return runConfigure(args[1:], os.Stdin, out, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command group %q\n%s\n", args[0], usage)
 		return 2

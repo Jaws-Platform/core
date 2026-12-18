@@ -62,14 +62,20 @@ func TestBeaconRejectsUnscopedTarget(t *testing.T) {
 
 func TestBeaconStatusRejectsMixedTargets(t *testing.T) {
 	var out, stderr bytes.Buffer
-	args := []string{"status", "--service-arn", "arn:aws:ecs:us-east-2:111122223333:service/tooling/beacon",
-		"--project", "aster", "--operation-id", "c118ca10-4f82-466a-8574-1ff5a8700291"}
-	code := runBeacon(args, &out, &stderr, func(context.Context, string, *ecs.DescribeServicesInput) (*ecs.DescribeServicesOutput, error) {
-		t.Fatal("mixed status targets must not reach ECS")
-		return nil, nil
-	})
-	if code != 2 || out.Len() != 0 || !strings.Contains(stderr.String(), "use --service-arn or --project and --operation-id") {
-		t.Fatalf("status=%d stdout=%s stderr=%s", code, &out, &stderr)
+	for _, extra := range [][]string{
+		{"--project", "aster", "--operation-id", "c118ca10-4f82-466a-8574-1ff5a8700291"},
+		{"--profile", "b"}, {"--beacon-url", gw("a")},
+	} {
+		out.Reset()
+		stderr.Reset()
+		args := append([]string{"status", "--service-arn", "arn:aws:ecs:us-east-2:111122223333:service/tooling/beacon"}, extra...)
+		code := runBeacon(args, &out, &stderr, func(context.Context, string, *ecs.DescribeServicesInput) (*ecs.DescribeServicesOutput, error) {
+			t.Fatal("mixed status targets must not reach ECS")
+			return nil, nil
+		})
+		if code != 2 || out.Len() != 0 || !strings.Contains(stderr.String(), "use --service-arn or --project and --operation-id") {
+			t.Fatalf("%v: status=%d stdout=%s stderr=%s", extra, code, &out, &stderr)
+		}
 	}
 }
 

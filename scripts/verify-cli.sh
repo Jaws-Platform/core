@@ -14,6 +14,10 @@ test "$("${clean[@]}" /bin/sh -c 'command -v jaws-core')" = "$bin/jaws-core"
 grep -q '^  core ' "$work/help"
 grep -q '^  beacon ' "$work/help"
 "${clean[@]}" jaws beacon --help
+grep -q '^  configure ' "$work/help"
+"${clean[@]}" jaws configure set aws_profile example-reader
+"${clean[@]}" jaws configure list | tee "$work/configured"
+grep -Eq "^aws_profile +example-reader +$work/.jaws/config.hcl$" "$work/configured"
 
 compare() {
     local expected=$1 grouped=0 legacy=0
