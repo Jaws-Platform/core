@@ -7,7 +7,7 @@ jaws core job preview --platform "$OWNER" --project "$PROJECT" \
   --job qualify --image-digest "$IMAGE"
 
 jaws core job preview --platform "$OWNER" --project "$PROJECT" \
-  --job train --image-digest "$IMAGE" --profile single-spot \
+  --job train --image-digest "$IMAGE" --compute-profile single-spot \
   --snapshot s42 --config experiments/run-42.json \
   --wall-time 100m --gpu-time 80m --retries 2 --plan review.json
 ```

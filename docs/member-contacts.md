@@ -48,7 +48,7 @@ Use `previous_owner = "jaws"` for a role already held in `contact_ownership`. Ev
 umask 077
 private=/private/owner/contacts
 jaws core contacts plan --platform "$OWNER" \
-  --owner-binding "$private/binding.json" --profile contacts-reader \
+  --owner-binding "$private/binding.json" --reader-aws-profile contacts-reader \
   --out "$private/review.json"
 ```
 
@@ -58,8 +58,8 @@ After explicit approval, have the trusted approval channel supply a separate pri
 
 ```sh
 jaws core contacts apply --platform "$OWNER" \
-  --owner-binding "$private/binding.json" --profile contacts-reader \
-  --writer-profile contacts-writer --plan "$private/review.json" \
+  --owner-binding "$private/binding.json" --reader-aws-profile contacts-reader \
+  --writer-aws-profile contacts-writer --plan "$private/review.json" \
   --approval "$private/owner-approval.sha256"
 ```
 

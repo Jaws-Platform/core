@@ -22,8 +22,8 @@ import (
 type contactsObserver func(context.Context, string, contacts.Binding, config.WorkforcePolicy) (awsorganization.Snapshot, contacts.Observed, error)
 
 func runContacts(ctx context.Context, args []string, out, stderr io.Writer, observe contactsObserver) error {
-	const usage = "usage: jaws-core contacts preview --platform FILE|DIR --owner-binding FILE --profile NAME --out FILE [--expect-observation SHA256]\n" +
-		"       jaws-core contacts plan --platform FILE|DIR --owner-binding FILE --profile NAME --out FILE\n" + contactApplyUsage
+	const usage = "usage: jaws-core contacts preview --platform FILE|DIR --owner-binding FILE --reader-aws-profile NAME --out FILE [--expect-observation SHA256]\n" +
+		"       jaws-core contacts plan --platform FILE|DIR --owner-binding FILE --reader-aws-profile NAME --out FILE\n" + contactApplyUsage
 	if len(args) > 0 && args[0] == "apply" {
 		return applyContact(ctx, args[1:], out, observe, openContactWriter)
 	}
@@ -39,11 +39,14 @@ func runContacts(ctx context.Context, args []string, out, stderr io.Writer, obse
 	f.Usage = func() { fmt.Fprintln(stderr, usage); f.PrintDefaults() }
 	platform := f.String("platform", "", platformHelp)
 	path := f.String("owner-binding", "", "private owner binding and ownership JSON (mode 0600)")
-	profile := f.String("profile", "", "explicit AWS profile for the bound read-only owner role")
+	reader := f.String("reader-aws-profile", "", "explicit AWS profile for the bound read-only owner role")
 	output := f.String("out", "", "new private review file inside a private directory")
 	var expected string
 	if args[0] == "preview" {
 		f.StringVar(&expected, "expect-observation", "", "require the same AWS observation as a previous preview")
+	}
+	if err := renamedFlag(args[1:], readerProfile); err != nil {
+		return err
 	}
 	if err := f.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -51,7 +54,7 @@ func runContacts(ctx context.Context, args []string, out, stderr io.Writer, obse
 		}
 		return err
 	}
-	if f.NArg() != 0 || *platform == "" || *path == "" || *profile == "" || *output == "" {
+	if f.NArg() != 0 || *platform == "" || *path == "" || *reader == "" || *output == "" {
 		return errors.New(usage)
 	}
 	info, err := os.Lstat(*path)
@@ -94,7 +97,7 @@ func runContacts(ctx context.Context, args []string, out, stderr io.Writer, obse
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	actual, current, err := observe(ctx, *profile, binding, policy.WorkforcePolicy)
+	actual, current, err := observe(ctx, *reader, binding, policy.WorkforcePolicy)
 	if err != nil {
 		return err
 	}

@@ -61,10 +61,10 @@ func TestGPUPreview(t *testing.T) {
 	if qualify.Profile != "single-regular" || qualify.GPU.Effective != 600 || qualify.Wall.Effective != 1200 || qualify.Retries != nil {
 		t.Fatal(qualify)
 	}
-	for _, flag := range []string{"--wall-time", "--gpu-time", "--profile", "--config", "--snapshot", "--retries"} {
+	for _, flag := range []string{"--wall-time", "--gpu-time", "--compute-profile", "--config", "--snapshot", "--retries"} {
 		reject("--job", "qualify", flag, "1")
 	}
-	train := []string{"--job", "train", "--config", "experiments/run-42.json", "--snapshot", "s42", "--profile"}
+	train := []string{"--job", "train", "--config", "experiments/run-42.json", "--snapshot", "s42", "--compute-profile"}
 	regular := preview(append(train, "single-regular")...)
 	if regular.Recovery != "review" || regular.Retries != nil || regular.GPU.Requested != nil {
 		t.Fatal(regular)
@@ -87,7 +87,7 @@ func TestGPUPreview(t *testing.T) {
 		t.Fatal(chosen)
 	}
 	reject(args...)
-	for _, pair := range [][]string{{"--gpu-time", "5401s"}, {"--wall-time", "7201s"}, {"--wall-time", "0s"}, {"--gpu-time", "-1h"}, {"--gpu-time", "1.5h"}, {"--retries", "4"}, {"--retries", "1.5"}, {"--retries", "-1"}, {"--retries", "0", "--retries", "1"}, {"--profile", "single-regular"}} {
+	for _, pair := range [][]string{{"--gpu-time", "5401s"}, {"--wall-time", "7201s"}, {"--wall-time", "0s"}, {"--gpu-time", "-1h"}, {"--gpu-time", "1.5h"}, {"--retries", "4"}, {"--retries", "1.5"}, {"--retries", "-1"}, {"--retries", "0", "--retries", "1"}, {"--compute-profile", "single-regular"}} {
 		reject(append(spot, pair...)...)
 	}
 	config := filepath.Join(root, "app/experiments/run-42.json")

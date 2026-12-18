@@ -147,7 +147,7 @@ func (m *memberFixture) open(_ context.Context, profile string, b contacts.Bindi
 func (m *memberFixture) prepare() error {
 	m.save()
 	var output bytes.Buffer
-	err := runContacts(m.t.Context(), []string{"plan", "--platform", m.platform, "--owner-binding", m.path, "--profile", "reader", "--out", m.plan}, &output, &output, m.observe)
+	err := runContacts(m.t.Context(), []string{"plan", "--platform", m.platform, "--owner-binding", m.path, "--reader-aws-profile", "reader", "--out", m.plan}, &output, &output, m.observe)
 	if output.Len() != 0 {
 		m.t.Fatal("plan wrote to routine logs")
 	}
@@ -160,7 +160,7 @@ func (m *memberFixture) approve() {
 }
 
 func (m *memberFixture) apply() error {
-	return applyContact(m.t.Context(), []string{"--platform", m.platform, "--owner-binding", m.path, "--profile", "reader", "--writer-profile", "writer", "--plan", m.plan, "--approval", m.approval}, io.Discard, m.observe, m.open)
+	return applyContact(m.t.Context(), []string{"--platform", m.platform, "--owner-binding", m.path, "--reader-aws-profile", "reader", "--writer-aws-profile", "writer", "--plan", m.plan, "--approval", m.approval}, io.Discard, m.observe, m.open)
 }
 
 func TestMemberContactReconcile(t *testing.T) {

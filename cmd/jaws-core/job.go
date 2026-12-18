@@ -59,7 +59,7 @@ func runJob(args []string, out, stderr io.Writer) error {
 	opts := map[string]string{}
 	for name, help := range map[string]string{
 		"platform": platformHelp, "project": projectHelp, "repository": "expected enrolled repository URL",
-		"job": "enrolled GPU job", "image-digest": "immutable trainer image digest", "profile": "approved training profile",
+		"job": "enrolled GPU job", "image-digest": "immutable trainer image digest", "compute-profile": "compute profile from the owner's platform.hcl",
 		"snapshot": "training input snapshot ID", "config": "committed experiments/ file in the project",
 		"wall-time": "elapsed limit (100m)", "gpu-time": "cumulative GPU allowance (80m)", "retries": "Spot replacements, including zero",
 		"plan": "new private file for the selected review or managed plan",
@@ -71,6 +71,9 @@ func runJob(args []string, out, stderr io.Writer) error {
 			opts[name] = value
 			return nil
 		})
+	}
+	if err := renamedFlag(args[1:], map[string]string{"profile": "compute-profile"}); err != nil {
+		return err
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -99,7 +102,7 @@ func runJob(args []string, out, stderr io.Writer) error {
 			limits[strings.ReplaceAll(key, "-", "_")] = raw
 		}
 	}
-	v, err := platform.PreviewGPU(project, config.GPURequest{Job: opts["job"], ImageDigest: opts["image-digest"], Profile: opts["profile"], Snapshot: opts["snapshot"], Config: opts["config"], Limits: limits})
+	v, err := platform.PreviewGPU(project, config.GPURequest{Job: opts["job"], ImageDigest: opts["image-digest"], Profile: opts["compute-profile"], Snapshot: opts["snapshot"], Config: opts["config"], Limits: limits})
 	if err != nil {
 		return err
 	}
