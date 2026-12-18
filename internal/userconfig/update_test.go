@@ -104,10 +104,13 @@ func TestUpdateRefusesABrokenLink(t *testing.T) {
 }
 
 func TestUpdateOpensUpAOneLineProfile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.hcl")
-	write(t, path, "profile \"b\" { aws_profile = \"x\" }\n")
-	must(t, Update(path, "b", map[string]string{"beacon_url": "http://127.0.0.1:8080"}))
-	if got := read(t, path); got != "profile \"b\" {\n  beacon_url  = \"http://127.0.0.1:8080\"\n  aws_profile = \"x\"\n}\n" {
-		t.Fatal(got)
+	opened := "profile \"b\" {\n  beacon_url  = \"http://127.0.0.1:8080\"\n  aws_profile = \"x\"\n}"
+	for _, around := range [][2]string{{"", "\n"}, {"# mine\n", "\n"}, {"", " # mine\n"}} {
+		path := filepath.Join(t.TempDir(), "config.hcl")
+		write(t, path, around[0]+"profile \"b\" { aws_profile = \"x\" }"+around[1])
+		must(t, Update(path, "b", map[string]string{"beacon_url": "http://127.0.0.1:8080"}))
+		if got := read(t, path); got != around[0]+opened+around[1] {
+			t.Error(got)
+		}
 	}
 }

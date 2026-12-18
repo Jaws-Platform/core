@@ -22,10 +22,32 @@ import (
 	"github.com/Jaws-Platform/core/internal/userconfig"
 )
 
-// awsIdentityVariables each name an AWS identity. CI and a person's own session
-// set one of them, and a profile that nobody asked for must not replace it.
-var awsIdentityVariables = []string{"AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_WEB_IDENTITY_TOKEN_FILE",
+// awsIdentityVariables each name an AWS identity, in the AWS SDK's order. CI and
+// a person's own session set one of them, and a profile that nobody asked for
+// must not replace it.
+var awsIdentityVariables = []string{"AWS_ACCESS_KEY_ID", "AWS_ACCESS_KEY", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_PROFILE", "AWS_DEFAULT_PROFILE",
 	"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI"}
+
+// environmentIdentity is the identity that the AWS SDK takes from the
+// environment. Only the name of a profile is shown. The others hold secrets or
+// paths.
+func environmentIdentity() setting {
+	secret := os.Getenv("AWS_SECRET_ACCESS_KEY") != "" || os.Getenv("AWS_SECRET_KEY") != ""
+	var keyAlone setting
+	for _, name := range awsIdentityVariables {
+		value := os.Getenv(name)
+		switch {
+		case value == "":
+		case strings.HasPrefix(name, "AWS_ACCESS_KEY") && !secret:
+			keyAlone.source = name // the SDK skips it, but somebody meant to sign with it
+		case strings.HasSuffix(name, "_PROFILE"):
+			return setting{value: value, source: name}
+		default:
+			return setting{source: name}
+		}
+	}
+	return keyAlone
+}
 
 // beaconFlags choose a Beacon on the command line.
 type beaconFlags struct{ profile, url string }
@@ -76,16 +98,7 @@ func (b beaconFlags) settings(always bool) (beaconSettings, error) {
 	asked := b.profile != ""
 	named := s.profile.source != "default"
 
-	var identity setting
-	for _, name := range awsIdentityVariables {
-		if value := os.Getenv(name); value != "" {
-			identity.source = name
-			if name == "AWS_PROFILE" {
-				identity.value = value // the others hold secrets or paths
-			}
-			break
-		}
-	}
+	identity := environmentIdentity()
 	if !asked {
 		s.awsProfile = identity
 	}
@@ -133,14 +146,15 @@ func savedProfile(name string, named bool) (string, userconfig.Profile, error) {
 		}
 		return "", none, nil
 	}
+	if _, err := os.Stat(path); err != nil && !named && !explicit {
+		return path, none, nil // nobody asked for it, and HOME may be out of reach
+	}
 	file, err := userconfig.Load(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && explicit:
-		return path, none, fmt.Errorf("JAWS_CONFIG_FILE names %s, which does not exist", path)
+		return path, none, missingConfigFile(path)
 	case errors.Is(err, fs.ErrNotExist) && named:
 		return path, none, fmt.Errorf("no profile %q: %s does not exist. Run jaws configure --profile %[1]s", name, path)
-	case errors.Is(err, fs.ErrNotExist):
-		return path, none, nil
 	case err != nil:
 		return path, none, err
 	}
@@ -155,8 +169,12 @@ func savedProfile(name string, named bool) (string, userconfig.Profile, error) {
 	return path, profile, nil
 }
 
+func missingConfigFile(path string) error {
+	return fmt.Errorf("JAWS_CONFIG_FILE names %s, which does not exist", path)
+}
+
 // beaconClient sends requests to one Beacon. awsProfile is set only when it came
-// from the file, and profile names the JAWS profile that holds it.
+// from the file and signs the requests. profile names the JAWS profile that holds it.
 type beaconClient struct{ origin, region, profile, awsProfile string }
 
 func (b beaconFlags) connect() (beaconClient, error) {
@@ -174,7 +192,7 @@ func (b beaconFlags) connect() (beaconClient, error) {
 	if c.origin, c.region, err = userconfig.ParseAddress(s.url.value); err != nil {
 		return beaconClient{}, fmt.Errorf("%s %w", s.url.source, err)
 	}
-	if s.awsProfile.fromFile {
+	if s.awsProfile.fromFile && c.region != "" {
 		c.awsProfile = s.awsProfile.value
 	}
 	return c, nil
@@ -185,11 +203,15 @@ func (c beaconClient) credentials(ctx context.Context) (aws.Credentials, error) 
 	if c.awsProfile != "" {
 		options = append(options, awsconfig.WithSharedConfigProfile(c.awsProfile))
 	}
+	var credentials aws.Credentials
 	cfg, err := awsconfig.LoadDefaultConfig(ctx, options...)
-	if err != nil {
-		return aws.Credentials{}, err
+	if err == nil {
+		credentials, err = cfg.Credentials.Retrieve(ctx)
 	}
-	return cfg.Credentials.Retrieve(ctx)
+	if err != nil && c.awsProfile != "" {
+		err = fmt.Errorf("AWS profile %q from JAWS profile %q: %w", c.awsProfile, c.profile, err)
+	}
+	return credentials, err
 }
 
 // explain adds to a 403 which profiles signed the request. They are easy to

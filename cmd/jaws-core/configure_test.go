@@ -120,8 +120,10 @@ func TestConfigureCreatesTheFileThatTheVariableNames(t *testing.T) {
 	path := beaconHome(t, "")
 	other := path + ".d/mine.hcl"
 	t.Setenv("JAWS_CONFIG_FILE", other)
-	if _, stderr := configure(t, 2, "", "list"); !strings.Contains(stderr, other) {
-		t.Error(stderr)
+	for _, args := range [][]string{{"list"}, {"profiles"}, {"unset", "aws_profile"}} {
+		if _, stderr := configure(t, 2, "", args...); !strings.Contains(stderr, other+", which does not exist") {
+			t.Errorf("%v: %s", args, stderr)
+		}
 	}
 	configure(t, 0, "", "set", "aws_profile", "x")
 	if got := saved(t, other, "default"); got.AWSProfile != "x" {
@@ -187,4 +189,44 @@ func TestConfigureHelp(t *testing.T) {
 		}
 	}
 	absent(t, path)
+}
+
+// The AWS SDK decides who signs. list has to name the same identity.
+func TestConfigureListNamesTheIdentityThatSigns(t *testing.T) {
+	keys := map[string]string{"AWS_ACCESS_KEY_ID": "AKIASECRET", "AWS_SECRET_ACCESS_KEY": "s"}
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"keys beat a profile":          {map[string]string{"AWS_PROFILE": "mine"}, "aws_profile - AWS_ACCESS_KEY_ID"},
+		"a web identity loses to keys": {map[string]string{"AWS_WEB_IDENTITY_TOKEN_FILE": "/token"}, "aws_profile - AWS_ACCESS_KEY_ID"},
+	} {
+		beaconHome(t, fourProfiles)
+		for _, env := range []map[string]string{keys, tc.env} {
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+		}
+		for _, args := range [][]string{{"list"}, {"list", "--profile", "no-aws"}} {
+			out, _ := configure(t, 0, "", args...)
+			if got := strings.Join(strings.Fields(out[strings.Index(out, "aws_profile"):]), " "); got != tc.want {
+				t.Errorf("%s, %v: %s", name, args, got)
+			}
+		}
+	}
+	for want, env := range map[string]map[string]string{
+		// A key without its secret is no identity to the SDK.
+		"aws_profile mine AWS_PROFILE":              {"AWS_PROFILE": "mine", "AWS_ACCESS_KEY_ID": "AKIASECRET", "AWS_SECRET_ACCESS_KEY": ""},
+		"aws_profile old AWS_DEFAULT_PROFILE":       {"AWS_DEFAULT_PROFILE": "old", "AWS_SECRET_ACCESS_KEY": ""},
+		"aws_profile - AWS_WEB_IDENTITY_TOKEN_FILE": {"AWS_PROFILE": "mine", "AWS_WEB_IDENTITY_TOKEN_FILE": "/token", "AWS_SECRET_ACCESS_KEY": ""},
+	} {
+		beaconHome(t, fourProfiles)
+		for key, value := range env {
+			t.Setenv(key, value)
+		}
+		out, _ := configure(t, 0, "", "list")
+		if got := strings.Join(strings.Fields(out[strings.Index(out, "aws_profile"):]), " "); got != want {
+			t.Errorf("want %s, got %s", want, got)
+		}
+	}
 }

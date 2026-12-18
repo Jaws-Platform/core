@@ -1,7 +1,6 @@
 package userconfig
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -63,6 +62,10 @@ func edit(path string, source []byte, profile string, current Profile, changes m
 	if diags.HasErrors() {
 		return nil, problem(path, diags)
 	}
+	written, err := locate(path, source, profile)
+	if err != nil {
+		return nil, err
+	}
 	block := file.Body().FirstMatchingBlock("profile", []string{profile})
 	if block == nil {
 		if len(source) > 0 {
@@ -71,7 +74,7 @@ func edit(path string, source []byte, profile string, current Profile, changes m
 		block = file.Body().AppendNewBlock("profile", []string{profile})
 	}
 	// HCL allows one setting at most in a block on one line. Write it out again.
-	if text := block.BuildTokens(nil).Bytes(); !bytes.Contains(bytes.TrimSpace(text), []byte("\n")) {
+	if written != nil && written.OpenBraceRange.Start.Line == written.CloseBraceRange.Start.Line {
 		values := map[string]string{BeaconURL: current.BeaconURL, AWSProfile: current.AWSProfile}
 		maps.Copy(values, changes)
 		changes = values
@@ -94,18 +97,27 @@ func edit(path string, source []byte, profile string, current Profile, changes m
 
 // formatProfile aligns the changed profile only. The others are not ours to touch.
 func formatProfile(path string, source []byte, profile string) ([]byte, error) {
+	block, err := locate(path, source, profile)
+	if err != nil || block == nil {
+		return source, err
+	}
+	start, end := block.TypeRange.Start.Byte, block.CloseBraceRange.End.Byte
+	formatted := hclwrite.Format(source[start:end])
+	return append(append(append([]byte(nil), source[:start]...), formatted...), source[end:]...), nil
+}
+
+// locate finds where a profile is written, or returns nil.
+func locate(path string, source []byte, profile string) (*hclsyntax.Block, error) {
 	file, diags := hclsyntax.ParseConfig(source, path, hcl.InitialPos)
 	if diags.HasErrors() {
 		return nil, problem(path, diags)
 	}
 	for _, block := range file.Body.(*hclsyntax.Body).Blocks {
 		if len(block.Labels) == 1 && block.Labels[0] == profile {
-			start, end := block.TypeRange.Start.Byte, block.CloseBraceRange.End.Byte
-			formatted := hclwrite.Format(source[start:end])
-			return append(append(append([]byte(nil), source[:start]...), formatted...), source[end:]...), nil
+			return block, nil
 		}
 	}
-	return source, nil
+	return nil, nil
 }
 
 // replace writes beside the file and renames, so a reader never sees half of it.

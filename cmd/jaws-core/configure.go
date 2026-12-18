@@ -73,12 +73,16 @@ func configureCommand(args []string, in io.Reader, out, stderr io.Writer) error 
 		return listSettings(chosen, out)
 	}
 
-	path, _, err := userconfig.Path()
+	path, explicit, err := userconfig.Path()
 	if err != nil {
 		return err
 	}
 	file, err := userconfig.Load(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	missing := errors.Is(err, fs.ErrNotExist)
+	switch {
+	case missing && explicit && (command == "profiles" || command == "unset"):
+		return missingConfigFile(path)
+	case err != nil && !missing:
 		return err
 	}
 	if command == "profiles" {
